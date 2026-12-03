@@ -17,6 +17,7 @@ const SUBSCRIPTION_TYPES = new Set([
   'ready-issues',
   'in-progress-issues',
   'closed-issues',
+  'custom-status-issues',
   'issue-detail'
 ]);
 

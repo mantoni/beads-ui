@@ -10,7 +10,8 @@ import { ISSUE_TYPES, typeLabel } from '../utils/issue-type.js';
 import { issueHashFor } from '../utils/issue-url.js';
 import { debug } from '../utils/logging.js';
 import {
-  FILTERABLE_STATUSES,
+  filterableStatuses,
+  isDoneStatus,
   normalizeStatusFilters,
   sameStatusFilters,
   statusLabel
@@ -118,7 +119,7 @@ export function createListView(
    * is a membership the server answers with its own list, so it cannot be
    * unioned with statuses the client filters row by row.
    *
-   * @param {Status} status
+   * @param {Status | string} status - A built-in or custom status.
    */
   const toggleStatusFilter = async (status) => {
     const stored = status_filters.filter((s) => s !== 'ready');
@@ -257,10 +258,11 @@ export function createListView(
         type_filters.includes(String(it.issue_type || ''))
       );
     }
-    // Sorting: closed list is a special case → sort by closed_at desc only
+    // Sorting: a finished-only list (`closed` and custom `done` statuses) is
+    // a special case → sort by closed_at desc only
     if (
-      stored_status_filters.length === 1 &&
-      stored_status_filters[0] === 'closed'
+      stored_status_filters.length > 0 &&
+      stored_status_filters.every((s) => isDoneStatus(s))
     ) {
       filtered = filtered.slice().sort(cmpClosedDesc);
     }
@@ -308,7 +310,7 @@ export function createListView(
             )}
             <div class="filter-dropdown__divider" role="separator"></div>
             <div class="filter-dropdown__group-label">Status</div>
-            ${FILTERABLE_STATUSES.map(
+            ${filterableStatuses().map(
               (s) => html`
                 <label
                   class="filter-dropdown__option filter-dropdown__option--status ${is_ready_scope
@@ -599,10 +601,16 @@ export function createListView(
 
   // Keep selection in sync with store
   if (store) {
+    let custom_statuses = store.getState()?.custom_statuses;
     unsubscribe = store.subscribe((s) => {
       if (s.selected_id !== selected_id) {
         selected_id = s.selected_id;
         log('selected %s', selected_id || '(none)');
+        doRender();
+      }
+      // Custom statuses arrived or changed: the status filter offers them.
+      if (s.custom_statuses !== custom_statuses) {
+        custom_statuses = s.custom_statuses;
         doRender();
       }
       if (s.filters && typeof s.filters === 'object') {

@@ -84,7 +84,11 @@ Common message types (mutations only; list reads removed):
 - `update-status` payload:
   `{ id: string, status: 'open'|'in_progress'|'blocked'|'deferred'|'closed' }`
   (the human-settable statuses; `pinned` and `hooked` are bd's to manage and are
-  rejected)
+  rejected), or any custom status the workspace configures in bd's
+  `status.custom`
+- `get-statuses` payload: `{}`; replies
+  `{ custom_statuses: Array<{ name: string, category: string }> }` from
+  `bd statuses --json`
 - `edit-text` payload:
   `{ id: string, field: 'title'|'description'|'acceptance'|'notes'|'design', value: string }`
 - `update-priority` payload: `{ id: string, priority: 0|1|2|3|4 }`
@@ -102,7 +106,12 @@ Removed in v2:
 
 - Lists and details: push‑only via `subscribe-list` (no list reads)
 - Update status:
-  `bd update <id> --status <open|in_progress|blocked|deferred|closed>`
+  `bd update <id> --status <open|in_progress|blocked|deferred|closed|custom>`
+- Custom statuses: `bd statuses --json`. Each is folded into the list queries by
+  its bd category: `all-issues` names every open status explicitly
+  (`bd list --status open,…,<custom>`, since a default `bd list` omits the
+  `frozen` and `done` ones), `closed-issues` adds the `done` ones, and the
+  Board's `custom-status-issues` lists the open ones, one column each.
 - Update priority: `bd update <id> --priority <0..4>`
 - Edit title: `bd update <id> --title <text>`
 - Edit description: `bd update <id> --description <text>`
@@ -135,7 +144,8 @@ interface Issue {
     | 'deferred'
     | 'closed'
     | 'pinned'
-    | 'hooked';
+    | 'hooked'
+    | string; // a custom status from bd's `status.custom`
   priority?: 0 | 1 | 2 | 3 | 4;
   dependencies?: Array<{
     id: string;

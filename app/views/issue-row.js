@@ -7,7 +7,7 @@ import { ISSUE_TYPES, typeLabel } from '../utils/issue-type.js';
 import { emojiForPriority } from '../utils/priority-badge.js';
 import { priority_levels } from '../utils/priority.js';
 import {
-  isSettableStatus,
+  isEditableStatus,
   statusLabel,
   statusOptions
 } from '../utils/status.js';
@@ -185,7 +185,7 @@ export function createIssueRowRenderer(options) {
               html`<option
                 value=${s}
                 ?selected=${cur_status === s}
-                ?disabled=${!isSettableStatus(s)}
+                ?disabled=${!isEditableStatus(s)}
               >
                 ${statusLabel(s)}
               </option>`

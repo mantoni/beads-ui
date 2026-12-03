@@ -30,7 +30,12 @@ a generated `id`.
 - Removed in v2: `list-issues` (use subscriptions + push stores)
 - `update-status` payload:
   `{ id: string, status: 'open'|'in_progress'|'blocked'|'deferred'|'closed' }`
-  (bd's `pinned` and `hooked` statuses are machine-managed and rejected here)
+  (bd's `pinned` and `hooked` statuses are machine-managed and rejected here),
+  or any custom status the workspace configures in bd's `status.custom`
+- `get-statuses` payload: `{}`. Reply payload:
+  `{ custom_statuses: Array<{ name: string, category: string }> }`, the custom
+  statuses `bd statuses --json` reports for the current workspace (empty when
+  none are configured or bd has no `statuses` command)
 - `edit-text` payload:
   `{ id: string, field: 'title'|'description'|'acceptance'|'notes'|'design', value: string }`
 - `update-priority` payload: `{ id: string, priority: 0|1|2|3|4 }`
@@ -57,6 +62,7 @@ a generated `id`.
 - `update-priority` → `bd update <id> --priority <n>`
 - `create-issue` → `bd create "title" -t <type> -p <prio> -d "desc"`
 - `list-ready` → `bd ready --json`
+- `get-statuses` → `bd statuses --json`
 
 ## Errors
 

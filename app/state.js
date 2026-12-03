@@ -5,6 +5,7 @@ import { debug } from './utils/logging.js';
 import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
 
 /**
+ * @import { CustomStatus } from './protocol.js'
  * @import { StatusFilter } from './utils/status.js'
  */
 
@@ -43,14 +44,17 @@ import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
  */
 
 /**
- * @typedef {{ selected_id: string | null, view: ViewName, filters: Filters, board: BoardState, workspace: WorkspaceState }} AppState
+ * `custom_statuses` mirrors the workspace's custom statuses registered in
+ * utils/status.js, so views re-render when they arrive or change.
+ *
+ * @typedef {{ selected_id: string | null, view: ViewName, filters: Filters, board: BoardState, workspace: WorkspaceState, custom_statuses: CustomStatus[] }} AppState
  */
 
 /**
  * Create a simple store for application state.
  *
  * @param {Partial<AppState>} [initial]
- * @returns {{ getState: () => AppState, setState: (patch: { selected_id?: string | null, filters?: Partial<Filters>, workspace?: Partial<WorkspaceState> }) => void, subscribe: (fn: (s: AppState) => void) => () => void }}
+ * @returns {{ getState: () => AppState, setState: (patch: { selected_id?: string | null, filters?: Partial<Filters>, workspace?: Partial<WorkspaceState>, custom_statuses?: CustomStatus[] }) => void, subscribe: (fn: (s: AppState) => void) => () => void }}
  */
 export function createStore(initial = {}) {
   const log = debug('state');
@@ -75,7 +79,8 @@ export function createStore(initial = {}) {
     workspace: {
       current: initial.workspace?.current ?? null,
       available: initial.workspace?.available ?? []
-    }
+    },
+    custom_statuses: initial.custom_statuses ?? []
   };
 
   /** @type {Set<(s: AppState) => void>} */
@@ -98,7 +103,7 @@ export function createStore(initial = {}) {
     /**
      * Update state. Nested filters can be partial.
      *
-     * @param {{ selected_id?: string | null, filters?: Partial<Filters>, board?: Partial<BoardState>, workspace?: Partial<WorkspaceState> }} patch
+     * @param {{ selected_id?: string | null, filters?: Partial<Filters>, board?: Partial<BoardState>, workspace?: Partial<WorkspaceState>, custom_statuses?: CustomStatus[] }} patch
      */
     setState(patch) {
       /** @type {AppState} */
@@ -129,6 +134,9 @@ export function createStore(initial = {}) {
       const workspace_changed =
         next.workspace.current?.path !== state.workspace.current?.path ||
         next.workspace.available.length !== state.workspace.available.length;
+      const custom_statuses_changed =
+        JSON.stringify(next.custom_statuses) !==
+        JSON.stringify(state.custom_statuses);
       if (
         next.selected_id === state.selected_id &&
         next.view === state.view &&
@@ -136,7 +144,8 @@ export function createStore(initial = {}) {
         next.filters.search === state.filters.search &&
         next.filters.type === state.filters.type &&
         next.board.closed_filter === state.board.closed_filter &&
-        !workspace_changed
+        !workspace_changed &&
+        !custom_statuses_changed
       ) {
         return;
       }

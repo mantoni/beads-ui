@@ -4,12 +4,116 @@ import {
   fetchListForSubscription,
   mapSubscriptionToBdArgs
 } from './list-adapters.js';
+import { getCustomStatuses } from './statuses.js';
 
 vi.mock('./bd.js', () => ({ runBdJson: vi.fn() }));
+vi.mock('./statuses.js', () => ({ getCustomStatuses: vi.fn() }));
+
+const CUSTOM_STATUSES = [
+  { name: 'awaiting-owner', category: 'frozen' },
+  { name: 'paused', category: 'active' },
+  { name: 'resolved', category: 'done' }
+];
 
 describe('list adapters for subscription types', () => {
   beforeEach(() => {
     /** @type {import('vitest').Mock} */ (runBdJson).mockReset();
+    /** @type {import('vitest').Mock} */ (getCustomStatuses).mockResolvedValue(
+      []
+    );
+  });
+
+  test('all-issues names every open status when custom statuses exist', () => {
+    const args = mapSubscriptionToBdArgs(
+      { type: 'all-issues' },
+      CUSTOM_STATUSES
+    );
+
+    expect(args).toEqual([
+      'list',
+      '--json',
+      '--tree=false',
+      '--status',
+      'open,in_progress,blocked,deferred,pinned,hooked,awaiting-owner,paused',
+      '--limit',
+      '0'
+    ]);
+  });
+
+  test('all-issues keeps the default list when every custom status is done', () => {
+    const args = mapSubscriptionToBdArgs({ type: 'all-issues' }, [
+      { name: 'resolved', category: 'done' }
+    ]);
+
+    expect(args).toEqual(['list', '--json', '--tree=false', '--limit', '0']);
+  });
+
+  test('closed-issues includes the done custom statuses', () => {
+    const args = mapSubscriptionToBdArgs(
+      { type: 'closed-issues' },
+      CUSTOM_STATUSES
+    );
+
+    expect(args).toEqual([
+      'list',
+      '--json',
+      '--tree=false',
+      '--status',
+      'closed,resolved',
+      '--limit',
+      '1000'
+    ]);
+  });
+
+  test('custom-status-issues lists the open custom statuses', () => {
+    const args = mapSubscriptionToBdArgs(
+      { type: 'custom-status-issues' },
+      CUSTOM_STATUSES
+    );
+
+    expect(args).toEqual([
+      'list',
+      '--json',
+      '--tree=false',
+      '--status',
+      'awaiting-owner,paused',
+      '--limit',
+      '0'
+    ]);
+  });
+
+  test('custom-status-issues selects nothing without open custom statuses', () => {
+    const args = mapSubscriptionToBdArgs({ type: 'custom-status-issues' });
+
+    expect(args).toBe(null);
+  });
+
+  test('fetches all-issues with the workspace custom statuses', async () => {
+    /** @type {import('vitest').Mock} */ (getCustomStatuses).mockResolvedValue(
+      CUSTOM_STATUSES
+    );
+    /** @type {import('vitest').Mock} */ (runBdJson).mockResolvedValue({
+      code: 0,
+      stdoutJson: []
+    });
+
+    await fetchListForSubscription({ type: 'all-issues' }, { cwd: '/ws' });
+
+    expect(getCustomStatuses).toHaveBeenCalledWith({ cwd: '/ws' });
+    expect(
+      /** @type {import('vitest').Mock} */ (runBdJson).mock.calls[0][0]
+    ).toContain(
+      'open,in_progress,blocked,deferred,pinned,hooked,awaiting-owner,paused'
+    );
+  });
+
+  test('answers custom-status-issues without bd when none are configured', async () => {
+    const res = await fetchListForSubscription({
+      type: 'custom-status-issues'
+    });
+
+    expect(res).toEqual({ ok: true, items: [] });
+    expect(runBdJson).not.toHaveBeenCalled();
   });
 
   test('mapSubscriptionToBdArgs returns args for all-issues', () => {

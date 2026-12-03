@@ -1,5 +1,5 @@
 /**
- * @import { Status } from '../protocol.js'
+ * @import { CustomStatus, Status } from '../protocol.js'
  */
 import { SETTABLE_STATUSES, STATUSES, isSettableStatus } from '../protocol.js';
 
@@ -12,12 +12,104 @@ import { SETTABLE_STATUSES, STATUSES, isSettableStatus } from '../protocol.js';
 export { SETTABLE_STATUSES, STATUSES, isSettableStatus };
 
 /**
- * One entry of the issue list's status filter: any status bd can report, plus
- * the derived `ready` membership. There is no `all` member — an empty
- * selection *is* "all issues".
+ * One entry of the issue list's status filter: any status bd can report
+ * (including the workspace's custom statuses), plus the derived `ready`
+ * membership. There is no `all` member — an empty selection *is* "all
+ * issues".
  *
- * @typedef {'ready' | Status} StatusFilter
+ * @typedef {'ready' | Status | string} StatusFilter
  */
+
+/**
+ * The workspace's custom statuses (bd's `status.custom`), as the server last
+ * reported them. Custom statuses are configured per workspace at runtime, so
+ * they are registered here rather than listed in protocol.js.
+ *
+ * @type {CustomStatus[]}
+ */
+let custom_statuses = [];
+
+/**
+ * Register the workspace's custom statuses. Entries without a name and names
+ * that shadow a built-in status are ignored.
+ *
+ * @param {unknown} value - The `custom_statuses` list from `get-statuses`.
+ * @returns {boolean} Whether the registered statuses changed.
+ */
+export function setCustomStatuses(value) {
+  /** @type {CustomStatus[]} */
+  const next = [];
+  /** @type {Set<string>} */
+  const seen = new Set(STATUSES);
+  for (const entry of Array.isArray(value) ? value : []) {
+    const name = typeof entry?.name === 'string' ? entry.name : '';
+    if (name.length === 0 || seen.has(name)) {
+      continue;
+    }
+    seen.add(name);
+    const category = typeof entry.category === 'string' ? entry.category : '';
+    next.push({ name, category });
+  }
+  const changed = JSON.stringify(next) !== JSON.stringify(custom_statuses);
+  custom_statuses = next;
+  return changed;
+}
+
+/**
+ * The registered custom statuses, in bd's order.
+ *
+ * @returns {readonly CustomStatus[]}
+ */
+export function getCustomStatuses() {
+  return custom_statuses;
+}
+
+/**
+ * Custom statuses that are not finished (any category but `done`): each gets
+ * its own Board column.
+ *
+ * @returns {string[]}
+ */
+export function openCustomStatuses() {
+  return custom_statuses
+    .filter((s) => s.category !== 'done')
+    .map((s) => s.name);
+}
+
+/**
+ * Whether a status means finished: `closed`, or a custom status in bd's
+ * `done` category.
+ *
+ * @param {string} status
+ */
+export function isDoneStatus(status) {
+  return (
+    status === 'closed' ||
+    custom_statuses.some((s) => s.name === status && s.category === 'done')
+  );
+}
+
+/**
+ * Whether a human may set a status from the UI: a settable built-in status or
+ * one of the workspace's custom statuses.
+ *
+ * @param {string} status
+ */
+export function isEditableStatus(status) {
+  return (
+    isSettableStatus(status) || custom_statuses.some((s) => s.name === status)
+  );
+}
+
+/**
+ * Statuses offered as filter checkboxes: {@link FILTERABLE_STATUSES} followed
+ * by the workspace's custom statuses.
+ *
+ * @returns {string[]}
+ */
+export function filterableStatuses() {
+  return [...FILTERABLE_STATUSES, ...custom_statuses.map((s) => s.name)];
+}
 
 /**
  * Statuses offered as filter checkboxes. `hooked` is excluded: it is
@@ -65,9 +157,9 @@ export function normalizeStatusFilters(value) {
   /** @type {StatusFilter[]} */
   const selected = [];
   for (const entry of raw) {
-    const known = /** @type {readonly string[]} */ (
-      STATUS_FILTER_VALUES
-    ).includes(entry);
+    const known =
+      /** @type {readonly string[]} */ (STATUS_FILTER_VALUES).includes(entry) ||
+      custom_statuses.some((s) => s.name === entry);
     if (known && !(/** @type {string[]} */ (selected).includes(entry))) {
       selected.push(/** @type {StatusFilter} */ (entry));
     }
@@ -121,9 +213,10 @@ export function statusLabel(status) {
 }
 
 /**
- * Options for an editable status `<select>`: the settable statuses, plus the
- * issue's current status when bd has it in a state we don't offer (e.g.
- * `pinned`) — otherwise the select would silently display the wrong option.
+ * Options for an editable status `<select>`: the settable statuses and the
+ * workspace's custom statuses, plus the issue's current status when bd has it
+ * in a state we don't offer (e.g. `pinned`) — otherwise the select would
+ * silently display the wrong option.
  *
  * @param {string | null | undefined} current
  * @returns {Array<Status | string>}
@@ -131,7 +224,10 @@ export function statusLabel(status) {
 export function statusOptions(current) {
   const cur = (current || '').toString();
   /** @type {string[]} */
-  const settable = [...SETTABLE_STATUSES];
+  const settable = [
+    ...SETTABLE_STATUSES,
+    ...custom_statuses.map((s) => s.name)
+  ];
   if (cur && !settable.includes(cur)) {
     return [...settable, cur];
   }
@@ -139,7 +235,8 @@ export function statusOptions(current) {
 }
 
 /**
- * Title-case a raw status: `in_review` → `In review`, empty → `Unknown`.
+ * Title-case a raw status: `in_review` → `In review`, `awaiting-owner` →
+ * `Awaiting owner`, empty → `Unknown`.
  *
  * @param {string} raw
  * @returns {string}
@@ -148,6 +245,6 @@ function titleize(raw) {
   if (!raw) {
     return 'Unknown';
   }
-  const words = raw.replace(/_/g, ' ');
+  const words = raw.replace(/[_-]/g, ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
