@@ -17,6 +17,7 @@ import { resolveWorkspaceDatabase } from './db.js';
 import { fetchListForSubscription } from './list-adapters.js';
 import { debug } from './logging.js';
 import { getAvailableWorkspaces } from './registry-watcher.js';
+import { getCustomStatuses } from './statuses.js';
 import { keyOf, registry } from './subscriptions.js';
 import { validateSubscribeListPayload } from './validators.js';
 
@@ -906,20 +907,30 @@ export async function handleMessage(ws, data) {
     log('update-status');
     const { id, status } = /** @type {any} */ (req.payload);
     // Only human-settable statuses: `pinned` and `hooked` are bd's to manage.
+    // The workspace's custom statuses (bd's `status.custom`) are settable too.
+    /** @type {string[]} */
+    let custom_names = [];
+    if (typeof status === 'string' && !isSettableStatus(status)) {
+      const custom = await getCustomStatuses(bd_options);
+      custom_names = custom.map((s) => s.name);
+    }
     if (
       typeof id !== 'string' ||
       id.length === 0 ||
       typeof status !== 'string' ||
-      !isSettableStatus(status)
+      !(isSettableStatus(status) || custom_names.includes(status))
     ) {
       ws.send(
         JSON.stringify(
           makeError(
             req,
             'bad_request',
-            `payload requires { id: string, status: ${SETTABLE_STATUSES.map(
-              (s) => `'${s}'`
-            ).join('|')} }`
+            `payload requires { id: string, status: ${[
+              ...SETTABLE_STATUSES,
+              ...custom_names
+            ]
+              .map((s) => `'${s}'`)
+              .join('|')} }`
           )
         )
       );
@@ -1486,6 +1497,14 @@ export async function handleMessage(ws, data) {
         })
       )
     );
+    return;
+  }
+
+  // get-statuses: the current workspace's custom statuses
+  if (req.type === 'get-statuses') {
+    log('get-statuses');
+    const custom_statuses = await getCustomStatuses(bd_options);
+    ws.send(JSON.stringify(makeOk(req, { custom_statuses })));
     return;
   }
 

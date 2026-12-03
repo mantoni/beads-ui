@@ -9,7 +9,7 @@
  * - Server can also send unsolicited events (e.g., subscription `snapshot`).
  */
 
-/** @typedef {'list-issues'|'update-status'|'edit-text'|'update-priority'|'update-type'|'create-issue'|'list-ready'|'dep-add'|'dep-remove'|'epic-status'|'update-assignee'|'label-add'|'label-remove'|'subscribe-list'|'unsubscribe-list'|'snapshot'|'upsert'|'delete'|'get-comments'|'add-comment'|'delete-issue'|'list-workspaces'|'set-workspace'|'get-workspace'|'workspace-changed'} MessageType */
+/** @typedef {'list-issues'|'update-status'|'edit-text'|'update-priority'|'update-type'|'create-issue'|'list-ready'|'dep-add'|'dep-remove'|'epic-status'|'update-assignee'|'label-add'|'label-remove'|'subscribe-list'|'unsubscribe-list'|'snapshot'|'upsert'|'delete'|'get-comments'|'add-comment'|'delete-issue'|'list-workspaces'|'set-workspace'|'get-workspace'|'workspace-changed'|'get-statuses'} MessageType */
 
 /**
  * Every status `bd` can report on an issue.
@@ -69,6 +69,15 @@ export function isSettableStatus(status) {
 }
 
 /**
+ * A status configured in bd's `status.custom` (`bd statuses --json`). The
+ * category is bd's: `active` and `wip` issues appear in a default `bd list`,
+ * `frozen` and `done` ones do not, and `done` means finished like `closed`.
+ * A status configured without a category has an empty one.
+ *
+ * @typedef {{ name: string, category: string }} CustomStatus
+ */
+
+/**
  * @typedef {Object} RequestEnvelope
  * @property {string} id - Unique id to correlate request/response.
  * @property {MessageType} type - Message type.
@@ -121,7 +130,9 @@ export const MESSAGE_TYPES = /** @type {const} */ ([
   'list-workspaces',
   'set-workspace',
   'get-workspace',
-  'workspace-changed'
+  'workspace-changed',
+  // bd's configured custom statuses
+  'get-statuses'
 ]);
 
 /**

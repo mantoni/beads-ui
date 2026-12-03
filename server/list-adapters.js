@@ -1,21 +1,78 @@
+/**
+ * @import { CustomStatus } from '../app/protocol.js'
+ */
+import { STATUSES } from '../app/protocol.js';
 import { runBdJson } from './bd.js';
 import { debug } from './logging.js';
+import { getCustomStatuses } from './statuses.js';
 
 const log = debug('list-adapters');
+
+/**
+ * Subscription types whose bd query depends on the workspace's custom
+ * statuses.
+ */
+const CUSTOM_STATUS_AWARE_TYPES = new Set([
+  'all-issues',
+  'closed-issues',
+  'custom-status-issues'
+]);
 
 /**
  * Build concrete `bd` CLI args for a subscription type + params.
  * Always includes `--json` for parseable output.
  *
+ * Custom statuses (bd's `status.custom`) are folded into the queries they
+ * belong to: a `done` one is finished like `closed`, every other one is an
+ * open state. A default `bd list` omits the `frozen` and `done` ones, so when
+ * any open custom status exists `all-issues` names every open status
+ * explicitly. Returns `null` when the spec selects nothing (a
+ * `custom-status-issues` subscription in a workspace without open custom
+ * statuses).
+ *
  * @param {{ type: string, params?: Record<string, string | number | boolean> }} spec
- * @returns {string[]}
+ * @param {readonly CustomStatus[]} [custom_statuses]
+ * @returns {string[] | null}
  */
-export function mapSubscriptionToBdArgs(spec) {
+export function mapSubscriptionToBdArgs(spec, custom_statuses = []) {
   const t = String(spec.type);
+  const open_custom = custom_statuses
+    .filter((s) => s.category !== 'done')
+    .map((s) => s.name);
+  const done_custom = custom_statuses
+    .filter((s) => s.category === 'done')
+    .map((s) => s.name);
   switch (t) {
     case 'all-issues': {
+      if (open_custom.length > 0) {
+        const open_built_in = STATUSES.filter((s) => s !== 'closed');
+        return [
+          'list',
+          '--json',
+          '--tree=false',
+          '--status',
+          [...open_built_in, ...open_custom].join(','),
+          '--limit',
+          '0'
+        ];
+      }
       // `--limit 0` = unlimited. Without it, `bd list` caps at its default 50.
       return ['list', '--json', '--tree=false', '--limit', '0'];
+    }
+    case 'custom-status-issues': {
+      // The Board's custom status columns: every open custom status.
+      if (open_custom.length === 0) {
+        return null;
+      }
+      return [
+        'list',
+        '--json',
+        '--tree=false',
+        '--status',
+        open_custom.join(','),
+        '--limit',
+        '0'
+      ];
     }
     case 'epics': {
       return ['epic', 'status', '--json'];
@@ -59,7 +116,7 @@ export function mapSubscriptionToBdArgs(spec) {
         '--json',
         '--tree=false',
         '--status',
-        'closed',
+        ['closed', ...done_custom].join(','),
         '--limit',
         '1000'
       ];
@@ -139,15 +196,23 @@ export function normalizeIssueList(value) {
  * @returns {Promise<FetchListResultSuccess | FetchListResultFailure>}
  */
 export async function fetchListForSubscription(spec, options = {}) {
-  /** @type {string[]} */
+  /** @type {readonly CustomStatus[]} */
+  let custom_statuses = [];
+  if (CUSTOM_STATUS_AWARE_TYPES.has(String(spec.type))) {
+    custom_statuses = await getCustomStatuses({ cwd: options.cwd });
+  }
+  /** @type {string[] | null} */
   let args;
   try {
-    args = mapSubscriptionToBdArgs(spec);
+    args = mapSubscriptionToBdArgs(spec, custom_statuses);
   } catch (err) {
     // Surface bad requests (e.g., missing params)
     log('mapSubscriptionToBdArgs failed for %o: %o', spec, err);
     const e = toErrorObject(err);
     return { ok: false, error: e };
+  }
+  if (args === null) {
+    return { ok: true, items: [] };
   }
 
   try {

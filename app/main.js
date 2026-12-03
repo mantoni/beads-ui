@@ -11,7 +11,13 @@ import { createHashRouter, parseHash, parseView } from './router.js';
 import { createStore } from './state.js';
 import { createActivityIndicator } from './utils/activity-indicator.js';
 import { debug } from './utils/logging.js';
-import { normalizeStatusFilters } from './utils/status.js';
+import {
+  getCustomStatuses,
+  isDoneStatus,
+  normalizeStatusFilters,
+  openCustomStatuses,
+  setCustomStatuses
+} from './utils/status.js';
 import { showToast } from './utils/toast.js';
 import { createBoardView } from './views/board.js';
 import { createDetailView } from './views/detail.js';
@@ -187,6 +193,10 @@ export function bootstrap(root_element) {
         void unsub_board_status_blocked().catch(() => {});
         unsub_board_status_blocked = null;
       }
+      if (unsub_board_custom) {
+        void unsub_board_custom().catch(() => {});
+        unsub_board_custom = null;
+      }
       // Clear all subscription stores
       const storeIds = [
         'tab:issues',
@@ -195,7 +205,8 @@ export function bootstrap(root_element) {
         'tab:board:in-progress',
         'tab:board:closed',
         'tab:board:blocked',
-        'tab:board:status-blocked'
+        'tab:board:status-blocked',
+        'tab:board:custom'
       ];
       for (const id of storeIds) {
         try {
@@ -217,6 +228,30 @@ export function bootstrap(root_element) {
       last_issues_spec_key = null;
       // Re-establish subscriptions for current view
       ensureTabSubscriptions(store.getState());
+      // The new workspace may configure other custom statuses
+      void loadCustomStatuses();
+    }
+
+    /**
+     * Load the workspace's custom statuses (bd's `status.custom`) from the
+     * server, register them and remember them for the next page load, so a
+     * persisted filter on a custom status survives the reload.
+     */
+    async function loadCustomStatuses() {
+      try {
+        const result = await client.send('get-statuses', {});
+        if (result && Array.isArray(result.custom_statuses)) {
+          setCustomStatuses(result.custom_statuses);
+          const custom_statuses = [...getCustomStatuses()];
+          window.localStorage.setItem(
+            'beads-ui.statuses',
+            JSON.stringify(custom_statuses)
+          );
+          store.setState({ custom_statuses });
+        }
+      } catch (err) {
+        log('failed to load custom statuses: %o', err);
+      }
     }
 
     /**
@@ -351,6 +386,16 @@ export function bootstrap(root_element) {
       };
       client.onConnection(onConn);
     }
+    // Register the custom statuses remembered from the last page load before
+    // the persisted filters are normalized; the server's answer replaces them.
+    try {
+      const raw_statuses = window.localStorage.getItem('beads-ui.statuses');
+      if (raw_statuses) {
+        setCustomStatuses(JSON.parse(raw_statuses));
+      }
+    } catch (err) {
+      log('custom statuses parse error: %o', err);
+    }
     // Load persisted filters (status/search/type) from localStorage
     /** @type {{ status: StatusFilter[], search: string, type: string }} */
     let persisted_filters = { status: [], search: '', type: '' };
@@ -422,7 +467,8 @@ export function bootstrap(root_element) {
     const store = createStore({
       filters: persisted_filters,
       view: last_view,
-      board: persistedBoard
+      board: persistedBoard,
+      custom_statuses: [...getCustomStatuses()]
     });
     let persisted_filters_json = JSON.stringify({
       status: persisted_filters.status,
@@ -458,6 +504,7 @@ export function bootstrap(root_element) {
     }
     // Load workspaces after WebSocket is connected
     void loadWorkspaces();
+    void loadCustomStatuses();
 
     // Global New Issue dialog (UI-106) mounted at root so it is always visible
     const new_issue_dialog = createNewIssueDialog(
@@ -695,6 +742,8 @@ export function bootstrap(root_element) {
     let unsub_board_blocked = null;
     /** @type {null | (() => Promise<void>)} */
     let unsub_board_status_blocked = null;
+    /** @type {null | (() => Promise<void>)} */
+    let unsub_board_custom = null;
 
     // Track in-flight subscriptions to prevent duplicates during rapid view switching
     /** @type {Set<string>} */
@@ -727,9 +776,11 @@ export function bootstrap(root_element) {
         if (selected[0] === 'in_progress') {
           return { type: 'in-progress-issues' };
         }
-        if (selected[0] === 'closed') {
-          return { type: 'closed-issues' };
-        }
+      }
+      // Finished statuses only (`closed`, custom `done` ones): the closed list
+      // holds them all, and the list view narrows the rows client-side.
+      if (selected.length > 0 && selected.every((s) => isDoneStatus(s))) {
+        return { type: 'closed-issues' };
       }
       // No selection, a status without a dedicated list (e.g. open), or a
       // union of several: fetch everything and filter locally.
@@ -948,7 +999,44 @@ export function bootstrap(root_element) {
               pending_subscriptions.delete('tab:board:status-blocked');
             });
         }
+        // Custom status columns: one subscription for every open custom
+        // status; the Board splits it into a column per status.
+        if (
+          openCustomStatuses().length > 0 &&
+          !unsub_board_custom &&
+          !pending_subscriptions.has('tab:board:custom')
+        ) {
+          try {
+            sub_issue_stores.register('tab:board:custom', {
+              type: 'custom-status-issues'
+            });
+          } catch (err) {
+            log('register board:custom store failed: %o', err);
+          }
+          pending_subscriptions.add('tab:board:custom');
+          void subscriptions
+            .subscribeList('tab:board:custom', {
+              type: 'custom-status-issues'
+            })
+            .then((u) => (unsub_board_custom = u))
+            .catch((err) => {
+              log('subscribe board custom failed: %o', err);
+              showFatalFromError(err, 'board (custom statuses)');
+            })
+            .finally(() => {
+              pending_subscriptions.delete('tab:board:custom');
+            });
+        }
       } else {
+        if (unsub_board_custom) {
+          void unsub_board_custom().catch(() => {});
+          unsub_board_custom = null;
+          try {
+            sub_issue_stores.unregister('tab:board:custom');
+          } catch (err) {
+            log('unregister board:custom failed: %o', err);
+          }
+        }
         // Unsubscribe all board lists when leaving the board view
         if (unsub_board_ready) {
           void unsub_board_ready().catch(() => {});
