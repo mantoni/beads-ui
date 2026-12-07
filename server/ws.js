@@ -765,7 +765,15 @@ export async function handleMessage(ws, data) {
     /** @type {FetchListResult | null} */
     let initial = null;
     try {
+      // A workspace switch while the list loads makes it the list of a
+      // workspace no longer selected; load it again for the one selected now,
+      // so a late snapshot never replaces the switched workspace's list.
+      let root_dir = CURRENT_WORKSPACE?.root_dir;
       initial = await fetchInitialListForSubscription(spec);
+      while (CURRENT_WORKSPACE?.root_dir !== root_dir) {
+        root_dir = CURRENT_WORKSPACE?.root_dir;
+        initial = await fetchInitialListForSubscription(spec);
+      }
     } catch (err) {
       log('subscribe-list snapshot error for %s: %o', key, err);
       const message =
