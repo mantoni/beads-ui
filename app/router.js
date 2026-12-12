@@ -32,6 +32,27 @@ export function parseHash(hash) {
 }
 
 /**
+ * Parse a workspace path from an application hash.
+ * Supports "#/(issues|epics|board)?workspace=<path>[&issue=<id>]" and the
+ * legacy "#/issue/<id>?workspace=<path>".
+ * URLSearchParams already percent-decodes the value once, which is enough.
+ *
+ * @param {string} hash
+ * @returns {string | null}
+ */
+export function parseWorkspace(hash) {
+  const h = String(hash || '');
+  const frag = h.startsWith('#') ? h.slice(1) : h;
+  const qIndex = frag.indexOf('?');
+  const query = qIndex >= 0 ? frag.slice(qIndex + 1) : '';
+  if (!query) {
+    return null;
+  }
+  const value = new URLSearchParams(query).get('workspace');
+  return value && value.length > 0 ? value : null;
+}
+
+/**
  * Parse the current view from hash.
  *
  * @param {string} hash
@@ -63,7 +84,11 @@ export function createHashRouter(store) {
       const id = decodeURIComponent(legacyMatch[1]);
       // Update state immediately for consumers expecting sync selection
       store.setState({ selected_id: id, view: 'issues' });
-      const next = `#/issues?issue=${encodeURIComponent(id)}`;
+      // Carry a workspace over, so the link still opens on its own project
+      const workspace = parseWorkspace(hash);
+      const next =
+        `#/issues?issue=${encodeURIComponent(id)}` +
+        (workspace ? `&workspace=${encodeURIComponent(workspace)}` : '');
       if (window.location.hash !== next) {
         window.location.hash = next;
         return; // will trigger handler again
