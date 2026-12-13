@@ -7,9 +7,15 @@ import { createListSelectors } from './data/list-selectors.js';
 import { createDataLayer } from './data/providers.js';
 import { createSubscriptionIssueStores } from './data/subscription-issue-stores.js';
 import { createSubscriptionStore } from './data/subscriptions-store.js';
-import { createHashRouter, parseHash, parseView } from './router.js';
+import {
+  createHashRouter,
+  parseHash,
+  parseView,
+  parseWorkspace
+} from './router.js';
 import { createStore } from './state.js';
 import { createActivityIndicator } from './utils/activity-indicator.js';
+import { issueHashFor } from './utils/issue-url.js';
 import { debug } from './utils/logging.js';
 import { normalizeStatusFilters } from './utils/status.js';
 import { showToast } from './utils/toast.js';
@@ -158,7 +164,44 @@ export function bootstrap(root_element) {
      */
     async function clearAndResubscribe() {
       log('clearing all subscriptions for workspace switch');
-      // Unsubscribe from server-side subscriptions first
+      // Clear all subscription stores first, so a snapshot of the previous
+      // workspace that is still on its way is dropped
+      const storeIds = [
+        'tab:issues',
+        'tab:epics',
+        'tab:board:ready',
+        'tab:board:in-progress',
+        'tab:board:closed',
+        'tab:board:blocked',
+        'tab:board:status-blocked'
+      ];
+      for (const id of storeIds) {
+        try {
+          sub_issue_stores.unregister(id);
+        } catch {
+          // ignore
+        }
+      }
+      // The detail dialog follows the workspace. The store subscriber only
+      // subscribes when the selected id changes, so re-subscribe it here,
+      // ahead of the lists so the open issue does not wait for them.
+      const s = store.getState();
+      if (s.selected_id) {
+        try {
+          sub_issue_stores.unregister(`detail:${s.selected_id}`);
+        } catch {
+          // ignore
+        }
+        subscribeDetail(s.selected_id);
+      }
+      // Subscriptions sent before the switch may still be in flight. Wait
+      // for them: only a settled subscription has an unsubscribe handle, and
+      // ensureTabSubscriptions skips a pending one, which would leave its
+      // store unregistered and the view empty.
+      while (pending_subscriptions.size > 0) {
+        await Promise.all(pending_subscriptions.values());
+      }
+      // Unsubscribe from server-side subscriptions
       if (unsub_issues_tab) {
         void unsub_issues_tab().catch(() => {});
         unsub_issues_tab = null;
@@ -186,32 +229,6 @@ export function bootstrap(root_element) {
       if (unsub_board_status_blocked) {
         void unsub_board_status_blocked().catch(() => {});
         unsub_board_status_blocked = null;
-      }
-      // Clear all subscription stores
-      const storeIds = [
-        'tab:issues',
-        'tab:epics',
-        'tab:board:ready',
-        'tab:board:in-progress',
-        'tab:board:closed',
-        'tab:board:blocked',
-        'tab:board:status-blocked'
-      ];
-      for (const id of storeIds) {
-        try {
-          sub_issue_stores.unregister(id);
-        } catch {
-          // ignore
-        }
-      }
-      // Also clear any detail stores
-      const s = store.getState();
-      if (s.selected_id) {
-        try {
-          sub_issue_stores.unregister(`detail:${s.selected_id}`);
-        } catch {
-          // ignore
-        }
       }
       // Force re-subscribe by resetting last spec key
       last_issues_spec_key = null;
@@ -273,9 +290,28 @@ export function bootstrap(root_element) {
     }
 
     /**
-     * Load available workspaces from server and update state.
+     * Compare two workspace paths, ignoring a trailing slash.
+     *
+     * @param {string} a
+     * @param {string} b
+     */
+    function sameWorkspace(a, b) {
+      return a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+    }
+
+    // Workspace loads in flight. While one runs, a workspace from the link
+    // or the saved preference may still be applied, so no detail
+    // subscription is created: the issue would be looked up on the wrong
+    // project and fail as "not found".
+    let workspace_loads = 0;
+
+    /**
+     * Load available workspaces from server and update state. Applies the
+     * workspace named in the link hash, or else the saved preference, then
+     * opens the selected issue.
      */
     async function loadWorkspaces() {
+      workspace_loads += 1;
       try {
         const result = await client.send('list-workspaces', {});
         log('workspaces loaded: %o', result);
@@ -292,24 +328,73 @@ export function bootstrap(root_element) {
                 database: result.current.db_path
               }
             : null;
+          // The workspace this tab subscribed its lists for
+          const known = store.getState().workspace.current;
           store.setState({ workspace: { current, available } });
 
-          // Check if we have a saved preference that differs from current
-          const savedWorkspace =
-            window.localStorage.getItem('beads-ui.workspace');
-          if (savedWorkspace && current && savedWorkspace !== current.path) {
-            // Check if saved workspace is in available list
-            const savedExists = available.some(
-              (/** @type {{ path: string }} */ ws) => ws.path === savedWorkspace
-            );
-            if (savedExists) {
-              log('restoring saved workspace preference: %s', savedWorkspace);
-              await handleWorkspaceChange(savedWorkspace);
+          // A workspace named in the link hash wins over the saved
+          // preference, so a deep link opens the issue on its own project.
+          const linked = parseWorkspace(window.location.hash || '');
+          const linked_ws =
+            linked === null
+              ? undefined
+              : available.find((/** @type {{ path: string }} */ ws) =>
+                  sameWorkspace(ws.path, linked)
+                );
+          const saved = window.localStorage.getItem('beads-ui.workspace');
+          /** @type {string | null} */
+          let target = null;
+          if (linked_ws) {
+            target = linked_ws.path;
+          } else {
+            if (linked !== null) {
+              log('workspace in link is not registered: %s', linked);
             }
+            // Fall back to the saved preference when the link names none
+            if (
+              saved &&
+              available.some(
+                (/** @type {{ path: string }} */ ws) => ws.path === saved
+              )
+            ) {
+              target = saved;
+            }
+          }
+          if (target !== null && target !== (current ? current.path : null)) {
+            log('switching to workspace from link or preference: %s', target);
+            await handleWorkspaceChange(target);
+          } else {
+            if (linked_ws) {
+              // The server is already there, so nothing switches, but the
+              // link still decides where a later reload lands.
+              window.localStorage.setItem('beads-ui.workspace', linked_ws.path);
+            }
+            // Another client may have moved the server since this tab
+            // subscribed. No switch is sent here, so nothing else would
+            // replace the lists of the workspace the server has left.
+            if (known && current && known.path !== current.path) {
+              await clearAndResubscribe();
+            }
+          }
+          // Once applied, the workspace leaves the address bar, so a reload
+          // follows the picker instead of switching back to the link.
+          const hash = window.location.hash || '';
+          if (linked_ws && parseWorkspace(hash) === linked) {
+            const id = parseHash(hash);
+            const view = parseView(hash);
+            window.history.replaceState(
+              window.history.state,
+              '',
+              id ? issueHashFor(view, id) : `#/${view}`
+            );
           }
         }
       } catch (err) {
         log('failed to load workspaces: %o', err);
+      }
+      workspace_loads -= 1;
+      if (workspace_loads === 0) {
+        openSelectedDetail();
       }
     }
 
@@ -433,6 +518,16 @@ export function bootstrap(root_element) {
       closed_filter: persistedBoard.closed_filter
     });
     let persisted_view_value = last_view;
+    // A link can also arrive in a loaded tab: pasted into the address bar,
+    // reached with back or forward, or clicked inside the board. Resolve its
+    // workspace as on a fresh load. This listener is added before the router
+    // starts, so the load is in flight, and the detail subscription held
+    // back, by the time the router selects the linked issue.
+    window.addEventListener('hashchange', () => {
+      if (parseWorkspace(window.location.hash || '') !== null) {
+        void loadWorkspaces();
+      }
+    });
     const router = createHashRouter(store);
     router.start();
     /**
@@ -581,64 +676,77 @@ export function bootstrap(root_element) {
       sub_issue_stores
     );
 
-    // If router already set a selected id (deep-link), open dialog now
-    const initial_id = store.getState().selected_id;
-    if (initial_id) {
-      detail_mount.hidden = false;
-      dialog.open(initial_id);
-      if (detail) {
-        void detail.load(initial_id);
-      }
-      // Ensure detail subscription is active on initial deep-link
-      const client_id = `detail:${initial_id}`;
-      const spec = { type: 'issue-detail', params: { id: initial_id } };
-      // Register store first to avoid dropping the initial snapshot
-      try {
-        sub_issue_stores.register(client_id, spec);
-      } catch (err) {
-        log('register detail store failed: %o', err);
-      }
-      void subscriptions.subscribeList(client_id, spec).catch((err) => {
-        log('detail subscribe failed: %o', err);
-        showFatalFromError(err, 'issue details');
-      });
-    }
-
     // Open/close dialog based on selected_id (always dialog; no page variant)
     /** @type {null | (() => Promise<void>)} */
     let unsub_detail = null;
-    store.subscribe((s) => {
-      const id = s.selected_id;
-      if (id) {
-        detail_mount.hidden = false;
-        dialog.open(id);
-        if (detail) {
-          void detail.load(id);
-        }
-        // Wire per-issue subscription for detail
-        const client_id = `detail:${id}`;
-        const spec = { type: 'issue-detail', params: { id } };
-        // Ensure per-subscription issue store exists before subscribing
-        try {
-          sub_issue_stores.register(client_id, spec);
-        } catch {
-          // ignore
-        }
-        // Subscribe server-side
-        void subscriptions
-          .subscribeList(client_id, spec)
-          .then((unsub) => {
-            // Unsubscribe previous if any
-            if (unsub_detail) {
-              void unsub_detail().catch(() => {});
-            }
+    // Id the dialog is subscribed to. The subscriber only subscribes when
+    // the id changes; a workspace switch re-subscribes explicitly in
+    // clearAndResubscribe.
+    /** @type {string | null} */
+    let active_detail_id = null;
+
+    /**
+     * Open the detail dialog and subscribe it to one issue id.
+     *
+     * @param {string} id
+     */
+    function subscribeDetail(id) {
+      // Drop the subscription of the issue shown before. A switch that
+      // subscribes the same issue again keeps the handle: it unsubscribes by
+      // client id, so calling it would cancel the new subscription.
+      if (unsub_detail && active_detail_id !== id) {
+        void unsub_detail().catch(() => {});
+        unsub_detail = null;
+      }
+      active_detail_id = id;
+      if (!detail_mount) {
+        return;
+      }
+      detail_mount.hidden = false;
+      dialog.open(id);
+      if (detail) {
+        void detail.load(id);
+      }
+      // Wire per-issue subscription for detail
+      const client_id = `detail:${id}`;
+      const spec = { type: 'issue-detail', params: { id } };
+      // Ensure per-subscription issue store exists before subscribing.
+      // Register first to avoid dropping the initial snapshot.
+      try {
+        sub_issue_stores.register(client_id, spec);
+      } catch {
+        // ignore
+      }
+      // Subscribe server-side
+      void subscriptions
+        .subscribeList(client_id, spec)
+        .then((unsub) => {
+          if (active_detail_id === id) {
             unsub_detail = unsub;
-          })
-          .catch((err) => {
-            log('detail subscribe failed: %o', err);
-            showFatalFromError(err, 'issue details');
-          });
-      } else {
+          } else {
+            // The selection moved on while this request was in flight
+            void unsub().catch(() => {});
+          }
+        })
+        .catch((err) => {
+          log('detail subscribe failed: %o', err);
+          showFatalFromError(err, 'issue details');
+        });
+    }
+
+    /**
+     * Open the dialog for the selected issue unless it is already subscribed.
+     */
+    function openSelectedDetail() {
+      const id = store.getState().selected_id;
+      if (id && id !== active_detail_id) {
+        subscribeDetail(id);
+      }
+    }
+
+    store.subscribe((s) => {
+      if (!s.selected_id) {
+        active_detail_id = null;
         try {
           dialog.close();
         } catch {
@@ -652,6 +760,12 @@ export function bootstrap(root_element) {
           void unsub_detail().catch(() => {});
           unsub_detail = null;
         }
+        return;
+      }
+      // While a workspace load is in flight, loadWorkspaces opens the issue
+      // once the workspace is settled.
+      if (workspace_loads === 0) {
+        openSelectedDetail();
       }
     });
 
@@ -696,14 +810,15 @@ export function bootstrap(root_element) {
     /** @type {null | (() => Promise<void>)} */
     let unsub_board_status_blocked = null;
 
-    // Track in-flight subscriptions to prevent duplicates during rapid view switching
-    /** @type {Set<string>} */
-    const pending_subscriptions = new Set();
+    // Track in-flight subscriptions to prevent duplicates during rapid view
+    // switching, and to let a workspace switch wait for them
+    /** @type {Map<string, Promise<unknown>>} */
+    const pending_subscriptions = new Map();
 
     // Expose activity debug info globally for diagnostics
     // @ts-ignore
     window.__bdui_debug = {
-      getPendingSubscriptions: () => Array.from(pending_subscriptions),
+      getPendingSubscriptions: () => Array.from(pending_subscriptions.keys()),
       getActivityCount: () => activity.getCount(),
       getActiveRequests: () => activity.getActiveRequests()
     };
@@ -760,8 +875,7 @@ export function bootstrap(root_element) {
           (!unsub_issues_tab || key !== last_issues_spec_key) &&
           !pending_subscriptions.has(issues_sub_key)
         ) {
-          pending_subscriptions.add(issues_sub_key);
-          void subscriptions
+          const request = subscriptions
             .subscribeList('tab:issues', spec)
             .then((unsub) => {
               unsub_issues_tab = unsub;
@@ -774,6 +888,7 @@ export function bootstrap(root_element) {
             .finally(() => {
               pending_subscriptions.delete(issues_sub_key);
             });
+          pending_subscriptions.set(issues_sub_key, request);
         }
       } else if (unsub_issues_tab) {
         void unsub_issues_tab().catch(() => {});
@@ -796,8 +911,7 @@ export function bootstrap(root_element) {
         }
         // Only subscribe if not already subscribed and not in-flight
         if (!unsub_epics_tab && !pending_subscriptions.has('tab:epics')) {
-          pending_subscriptions.add('tab:epics');
-          void subscriptions
+          const request = subscriptions
             .subscribeList('tab:epics', { type: 'epics' })
             .then((unsub) => {
               unsub_epics_tab = unsub;
@@ -809,6 +923,7 @@ export function bootstrap(root_element) {
             .finally(() => {
               pending_subscriptions.delete('tab:epics');
             });
+          pending_subscriptions.set('tab:epics', request);
         }
       } else if (unsub_epics_tab) {
         void unsub_epics_tab().catch(() => {});
@@ -834,8 +949,7 @@ export function bootstrap(root_element) {
           } catch (err) {
             log('register board:ready store failed: %o', err);
           }
-          pending_subscriptions.add('tab:board:ready');
-          void subscriptions
+          const request = subscriptions
             .subscribeList('tab:board:ready', { type: 'ready-issues' })
             .then((u) => (unsub_board_ready = u))
             .catch((err) => {
@@ -845,6 +959,7 @@ export function bootstrap(root_element) {
             .finally(() => {
               pending_subscriptions.delete('tab:board:ready');
             });
+          pending_subscriptions.set('tab:board:ready', request);
         }
         // In Progress column
         if (
@@ -858,8 +973,7 @@ export function bootstrap(root_element) {
           } catch (err) {
             log('register board:in-progress store failed: %o', err);
           }
-          pending_subscriptions.add('tab:board:in-progress');
-          void subscriptions
+          const request = subscriptions
             .subscribeList('tab:board:in-progress', {
               type: 'in-progress-issues'
             })
@@ -871,6 +985,7 @@ export function bootstrap(root_element) {
             .finally(() => {
               pending_subscriptions.delete('tab:board:in-progress');
             });
+          pending_subscriptions.set('tab:board:in-progress', request);
         }
         // Closed column
         if (
@@ -884,8 +999,7 @@ export function bootstrap(root_element) {
           } catch (err) {
             log('register board:closed store failed: %o', err);
           }
-          pending_subscriptions.add('tab:board:closed');
-          void subscriptions
+          const request = subscriptions
             .subscribeList('tab:board:closed', { type: 'closed-issues' })
             .then((u) => (unsub_board_closed = u))
             .catch((err) => {
@@ -895,6 +1009,7 @@ export function bootstrap(root_element) {
             .finally(() => {
               pending_subscriptions.delete('tab:board:closed');
             });
+          pending_subscriptions.set('tab:board:closed', request);
         }
         // Blocked column
         if (
@@ -908,8 +1023,7 @@ export function bootstrap(root_element) {
           } catch (err) {
             log('register board:blocked store failed: %o', err);
           }
-          pending_subscriptions.add('tab:board:blocked');
-          void subscriptions
+          const request = subscriptions
             .subscribeList('tab:board:blocked', { type: 'blocked-issues' })
             .then((u) => (unsub_board_blocked = u))
             .catch((err) => {
@@ -919,6 +1033,7 @@ export function bootstrap(root_element) {
             .finally(() => {
               pending_subscriptions.delete('tab:board:blocked');
             });
+          pending_subscriptions.set('tab:board:blocked', request);
         }
         // Blocked column, second source: issues whose stored status is
         // `blocked`. `bd blocked` reports only dependency-blocked issues, so
@@ -934,8 +1049,7 @@ export function bootstrap(root_element) {
           } catch (err) {
             log('register board:status-blocked store failed: %o', err);
           }
-          pending_subscriptions.add('tab:board:status-blocked');
-          void subscriptions
+          const request = subscriptions
             .subscribeList('tab:board:status-blocked', {
               type: 'status-blocked-issues'
             })
@@ -947,6 +1061,7 @@ export function bootstrap(root_element) {
             .finally(() => {
               pending_subscriptions.delete('tab:board:status-blocked');
             });
+          pending_subscriptions.set('tab:board:status-blocked', request);
         }
       } else {
         // Unsubscribe all board lists when leaving the board view
