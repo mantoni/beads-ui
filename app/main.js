@@ -10,6 +10,7 @@ import { createSubscriptionStore } from './data/subscriptions-store.js';
 import { createHashRouter, parseHash, parseView } from './router.js';
 import { createStore } from './state.js';
 import { createActivityIndicator } from './utils/activity-indicator.js';
+import { normalizeLabelFilter } from './utils/label-filter.js';
 import { debug } from './utils/logging.js';
 import { normalizeStatusFilters } from './utils/status.js';
 import { showToast } from './utils/toast.js';
@@ -18,6 +19,7 @@ import { createDetailView } from './views/detail.js';
 import { createEpicsView } from './views/epics.js';
 import { createFatalErrorDialog } from './views/fatal-error-dialog.js';
 import { createIssueDialog } from './views/issue-dialog.js';
+import { createLabelPicker } from './views/label-picker.js';
 import { createListView } from './views/list.js';
 import { createTopNav } from './views/nav.js';
 import { createNewIssueDialog } from './views/new-issue-dialog.js';
@@ -351,9 +353,9 @@ export function bootstrap(root_element) {
       };
       client.onConnection(onConn);
     }
-    // Load persisted filters (status/search/type) from localStorage
-    /** @type {{ status: StatusFilter[], search: string, type: string }} */
-    let persisted_filters = { status: [], search: '', type: '' };
+    // Load persisted filters (status/search/type/label) from localStorage
+    /** @type {{ status: StatusFilter[], search: string, type: string, label: string }} */
+    let persisted_filters = { status: [], search: '', type: '', label: '' };
     try {
       const raw = window.localStorage.getItem('beads-ui.filters');
       if (raw) {
@@ -379,7 +381,8 @@ export function bootstrap(root_element) {
             // entirely invalid value degrades to "all issues".
             status: normalizeStatusFilters(obj.status),
             search: typeof obj.search === 'string' ? obj.search : '',
-            type: parsed_type
+            type: parsed_type,
+            label: normalizeLabelFilter(obj.label)
           };
         }
       }
@@ -427,7 +430,8 @@ export function bootstrap(root_element) {
     let persisted_filters_json = JSON.stringify({
       status: persisted_filters.status,
       search: persisted_filters.search,
-      type: persisted_filters.type
+      type: persisted_filters.type,
+      label: persisted_filters.label
     });
     let persisted_board_json = JSON.stringify({
       closed_filter: persistedBoard.closed_filter
@@ -454,7 +458,17 @@ export function bootstrap(root_element) {
     // Workspace picker (mount now that store exists)
     const workspace_mount = document.getElementById('workspace-picker');
     if (workspace_mount) {
-      createWorkspacePicker(workspace_mount, store, handleWorkspaceChange);
+      // A label belongs to one workspace's issues: picking another workspace
+      // clears the label filter. Restoring the saved workspace on load keeps it.
+      createWorkspacePicker(workspace_mount, store, async (workspace_path) => {
+        await handleWorkspaceChange(workspace_path);
+        store.setState({ filters: { label: '' } });
+      });
+    }
+    // Label picker: one label filter shared by the Issues, Board and Epics views
+    const label_mount = document.getElementById('label-picker');
+    if (label_mount) {
+      createLabelPicker(label_mount, store, transport);
     }
     // Load workspaces after WebSocket is connected
     void loadWorkspaces();
@@ -514,7 +528,8 @@ export function bootstrap(root_element) {
       const data = {
         status: normalizeStatusFilters(s.filters.status),
         search: s.filters.search,
-        type: typeof s.filters.type === 'string' ? s.filters.type : ''
+        type: typeof s.filters.type === 'string' ? s.filters.type : '',
+        label: s.filters.label
       };
       const next_json = JSON.stringify(data);
       if (next_json !== persisted_filters_json) {
@@ -665,7 +680,8 @@ export function bootstrap(root_element) {
       data,
       (id) => router.gotoIssue(id),
       subscriptions,
-      sub_issue_stores
+      sub_issue_stores,
+      store
     );
     const board_view = createBoardView(
       board_root,

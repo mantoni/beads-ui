@@ -8,6 +8,7 @@ import { createListSelectors } from '../data/list-selectors.js';
 import { cmpClosedDesc } from '../data/sort.js';
 import { ISSUE_TYPES, typeLabel } from '../utils/issue-type.js';
 import { issueHashFor } from '../utils/issue-url.js';
+import { filterByLabel, normalizeLabelFilter } from '../utils/label-filter.js';
 import { debug } from '../utils/logging.js';
 import {
   FILTERABLE_STATUSES,
@@ -64,6 +65,8 @@ export function createListView(
   let issues_cache = [];
   /** @type {string[]} */
   let type_filters = [];
+  /** @type {string} */
+  let label_filter = '';
   /** @type {string | null} */
   let selected_id = store ? store.getState().selected_id : null;
   /** @type {null | (() => void)} */
@@ -221,6 +224,7 @@ export function createListView(
       status_filters = normalizeStatusFilters(s.filters.status);
       search_text = s.filters.search || '';
       type_filters = normalizeTypeFilter(s.filters.type);
+      label_filter = normalizeLabelFilter(s.filters.label);
     }
   }
   // Initial values are reflected via bound `.value` in the template
@@ -257,6 +261,7 @@ export function createListView(
         type_filters.includes(String(it.issue_type || ''))
       );
     }
+    filtered = filterByLabel(filtered, label_filter);
     // Sorting: closed list is a special case → sort by closed_at desc only
     if (
       stored_status_filters.length === 1 &&
@@ -625,6 +630,11 @@ export function createListView(
           JSON.stringify(next_type_arr) !== JSON.stringify(type_filters);
         if (type_changed) {
           type_filters = next_type_arr;
+          needs_render = true;
+        }
+        const next_label = normalizeLabelFilter(s.filters.label);
+        if (next_label !== label_filter) {
+          label_filter = next_label;
           needs_render = true;
         }
         if (needs_render) {

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
+import { createStore } from '../state.js';
 import { createListView } from './list.js';
 
 /**
@@ -871,6 +872,73 @@ describe('views/list', () => {
     await Promise.resolve();
 
     expect(mount.querySelector('[data-issue-id="UI-2"]')).toBe(existing_row);
+    view.destroy();
+  });
+
+  test('shows only issues with the label from the store', async () => {
+    document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
+    const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
+    const issueStores = createTestIssueStores();
+    issueStores.getStore('tab:issues').applyPush({
+      type: 'snapshot',
+      id: 'tab:issues',
+      revision: 1,
+      issues: [
+        { id: 'UI-1', title: 'One', labels: ['frontend'] },
+        { id: 'UI-2', title: 'Two', labels: ['backend'] },
+        { id: 'UI-3', title: 'Three' }
+      ]
+    });
+    const store = createStore({
+      filters: { status: [], search: '', type: '', label: 'frontend' }
+    });
+    const view = createListView(
+      mount,
+      async () => [],
+      undefined,
+      store,
+      undefined,
+      issueStores
+    );
+
+    await view.load();
+
+    const ids = Array.from(mount.querySelectorAll('tr.issue-row')).map((el) =>
+      el.getAttribute('data-issue-id')
+    );
+    expect(ids).toEqual(['UI-1']);
+    view.destroy();
+  });
+
+  test('re-renders when the label filter is cleared', async () => {
+    document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
+    const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
+    const issueStores = createTestIssueStores();
+    issueStores.getStore('tab:issues').applyPush({
+      type: 'snapshot',
+      id: 'tab:issues',
+      revision: 1,
+      issues: [
+        { id: 'UI-1', title: 'One', labels: ['frontend'] },
+        { id: 'UI-2', title: 'Two', labels: ['backend'] }
+      ]
+    });
+    const store = createStore({
+      filters: { status: [], search: '', type: '', label: 'frontend' }
+    });
+    const view = createListView(
+      mount,
+      async () => [],
+      undefined,
+      store,
+      undefined,
+      issueStores
+    );
+    await view.load();
+
+    store.setState({ filters: { label: '' } });
+
+    expect(mount.querySelectorAll('tr.issue-row').length).toBe(2);
     view.destroy();
   });
 });

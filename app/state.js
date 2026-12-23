@@ -1,6 +1,7 @@
 /**
  * Minimal app state store with subscription.
  */
+import { normalizeLabelFilter } from './utils/label-filter.js';
 import { debug } from './utils/logging.js';
 import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
 
@@ -11,9 +12,9 @@ import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
 /**
  * The status filter is a selection, not a single value: either exactly
  * `['ready']` or a subset of the stored statuses. An empty selection means
- * "all issues".
+ * "all issues". The label filter is one label, or the empty string for any.
  *
- * @typedef {{ status: StatusFilter[], search: string, type: string }} Filters
+ * @typedef {{ status: StatusFilter[], search: string, type: string, label: string }} Filters
  */
 
 /**
@@ -49,7 +50,7 @@ import { normalizeStatusFilters, sameStatusFilters } from './utils/status.js';
 /**
  * Create a simple store for application state.
  *
- * @param {Partial<AppState>} [initial]
+ * @param {Partial<Omit<AppState, 'filters'>> & { filters?: Partial<Filters> }} [initial]
  * @returns {{ getState: () => AppState, setState: (patch: { selected_id?: string | null, filters?: Partial<Filters>, workspace?: Partial<WorkspaceState> }) => void, subscribe: (fn: (s: AppState) => void) => () => void }}
  */
 export function createStore(initial = {}) {
@@ -62,7 +63,8 @@ export function createStore(initial = {}) {
       status: normalizeStatusFilters(initial.filters?.status),
       search: initial.filters?.search ?? '',
       type:
-        typeof initial.filters?.type === 'string' ? initial.filters?.type : ''
+        typeof initial.filters?.type === 'string' ? initial.filters?.type : '',
+      label: normalizeLabelFilter(initial.filters?.label)
     },
     board: {
       closed_filter:
@@ -111,7 +113,11 @@ export function createStore(initial = {}) {
           status:
             patch.filters && 'status' in patch.filters
               ? normalizeStatusFilters(patch.filters.status)
-              : state.filters.status
+              : state.filters.status,
+          label:
+            patch.filters && 'label' in patch.filters
+              ? normalizeLabelFilter(patch.filters.label)
+              : state.filters.label
         },
         board: { ...state.board, ...(patch.board || {}) },
         workspace: {
@@ -135,6 +141,7 @@ export function createStore(initial = {}) {
         sameStatusFilters(next.filters.status, state.filters.status) &&
         next.filters.search === state.filters.search &&
         next.filters.type === state.filters.type &&
+        next.filters.label === state.filters.label &&
         next.board.closed_filter === state.board.closed_filter &&
         !workspace_changed
       ) {

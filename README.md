@@ -24,6 +24,7 @@
 - ⌨️ **Keyboard navigation** – Navigate and edit without touching the mouse
 - 🔀 **Multi-workspace** – Switch between projects via dropdown, auto-registers
   workspaces
+- 🏷️ **Label filter** – Show only the issues with one label, in every view
 
 ## Setup
 

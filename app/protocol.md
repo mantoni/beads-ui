@@ -46,6 +46,8 @@ a generated `id`.
 - `dep-remove` payload: `{ a: string, b: string, view_id?: string }` removing
   the `a` depends on `b` link. Reply payload is the updated issue for `view_id`
   (or `a`).
+- `list-labels` payload: `{}`. Reply payload is the labels in use in the current
+  workspace, sorted: `string[]`.
 
 ## Mapping to `bd` CLI
 
@@ -57,6 +59,7 @@ a generated `id`.
 - `update-priority` → `bd update <id> --priority <n>`
 - `create-issue` → `bd create "title" -t <type> -p <prio> -d "desc"`
 - `list-ready` → `bd ready --json`
+- `list-labels` → `bd label list-all --json`
 
 ## Errors
 
