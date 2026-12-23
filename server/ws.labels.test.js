@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { runBd, runBdJson } from './bd.js';
-import { handleMessage } from './ws.js';
+import { handleMessage, labelNames } from './ws.js';
 
 vi.mock('./bd.js', () => ({
   runBd: vi.fn(),
@@ -91,5 +91,75 @@ describe('ws labels handlers', () => {
     const obj = JSON.parse(ws.sent[ws.sent.length - 1]);
     expect(obj.ok).toBe(true);
     expect(obj.payload && obj.payload.id).toBe('UI-1');
+  });
+
+  test('list-labels runs bd and replies with sorted names', async () => {
+    const rj = /** @type {import('vitest').Mock} */ (runBdJson);
+    rj.mockResolvedValueOnce({
+      code: 0,
+      stdoutJson: [
+        { label: 'frontend', count: 3 },
+        { label: 'backend', count: 1 }
+      ]
+    });
+
+    const ws = makeStubSocket();
+    await handleMessage(
+      /** @type {any} */ (ws),
+      Buffer.from(
+        JSON.stringify({
+          id: 'c',
+          type: /** @type {any} */ ('list-labels'),
+          payload: {}
+        })
+      )
+    );
+
+    const call = rj.mock.calls[rj.mock.calls.length - 1][0];
+    expect(call).toEqual(['label', 'list-all', '--json']);
+    const obj = JSON.parse(ws.sent[ws.sent.length - 1]);
+    expect(obj.ok).toBe(true);
+    expect(obj.payload).toEqual(['backend', 'frontend']);
+  });
+
+  test('list-labels replies with an error when bd fails', async () => {
+    const rj = /** @type {import('vitest').Mock} */ (runBdJson);
+    rj.mockResolvedValueOnce({ code: 1, stderr: 'no database' });
+
+    const ws = makeStubSocket();
+    await handleMessage(
+      /** @type {any} */ (ws),
+      Buffer.from(
+        JSON.stringify({
+          id: 'd',
+          type: /** @type {any} */ ('list-labels'),
+          payload: {}
+        })
+      )
+    );
+
+    const obj = JSON.parse(ws.sent[ws.sent.length - 1]);
+    expect(obj.ok).toBe(false);
+    expect(obj.error.code).toBe('bd_error');
+  });
+});
+
+describe('labelNames', () => {
+  test('returns an empty list for output that is not a list', () => {
+    const result = labelNames(null);
+
+    expect(result).toEqual([]);
+  });
+
+  test('drops duplicates and empty names', () => {
+    const result = labelNames([
+      { label: 'b' },
+      'a',
+      { label: '' },
+      { count: 2 },
+      'a'
+    ]);
+
+    expect(result).toEqual(['a', 'b']);
   });
 });

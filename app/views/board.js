@@ -6,6 +6,7 @@ import { repeat } from 'lit-html/directives/repeat.js';
 import { createListSelectors } from '../data/list-selectors.js';
 import { cmpClosedDesc, cmpPriorityThenCreated } from '../data/sort.js';
 import { createIssueIdRenderer } from '../utils/issue-id-renderer.js';
+import { filterByLabel, normalizeLabelFilter } from '../utils/label-filter.js';
 import { debug } from '../utils/logging.js';
 import { createPriorityBadge } from '../utils/priority-badge.js';
 import { showToast } from '../utils/toast.js';
@@ -20,7 +21,8 @@ import { createTypeBadge } from '../utils/type-badge.js';
  *   issue_type?: string,
  *   created_at?: number,
  *   updated_at?: number,
- *   closed_at?: number
+ *   closed_at?: number,
+ *   labels?: string[]
  * }} IssueLite
  */
 
@@ -97,6 +99,12 @@ export function createBoardView(
    * @type {'today'|'3'|'7'}
    */
   let closed_filter_mode = 'today';
+  /**
+   * Label every column is narrowed to; empty for any label.
+   *
+   * @type {string}
+   */
+  let label_filter = '';
   if (store) {
     try {
       const s = store.getState();
@@ -105,6 +113,7 @@ export function createBoardView(
       if (cf === 'today' || cf === '3' || cf === '7') {
         closed_filter_mode = /** @type {any} */ (cf);
       }
+      label_filter = normalizeLabelFilter(s?.filters?.label);
     } catch {
       // ignore store init errors
     }
@@ -576,10 +585,10 @@ export function createBoardView(
         const in_prog_ids = new Set(in_progress.map((i) => i.id));
         const ready = ready_raw.filter((i) => !in_prog_ids.has(i.id));
 
-        list_ready = ready;
-        list_blocked = blocked;
-        list_in_progress = in_progress;
-        list_closed_raw = closed;
+        list_ready = filterByLabel(ready, label_filter);
+        list_blocked = filterByLabel(blocked, label_filter);
+        list_in_progress = filterByLabel(in_progress, label_filter);
+        list_closed_raw = filterByLabel(closed, label_filter);
       }
       applyClosedFilter();
       doRender();
@@ -601,6 +610,18 @@ export function createBoardView(
         // ignore
       }
     }, BOARD_CLIENT_IDS);
+  }
+
+  // Recompose when the label filter changes; the columns' data stays as is
+  if (store && typeof store.subscribe === 'function') {
+    store.subscribe((s) => {
+      const next = normalizeLabelFilter(s?.filters?.label);
+      if (next !== label_filter) {
+        label_filter = next;
+        log('label filter %s', label_filter || '(any)');
+        refreshFromStores();
+      }
+    });
   }
 
   return {
@@ -679,10 +700,10 @@ export function createBoardView(
           ready.sort(cmpPriorityThenCreated);
           blocked.sort(cmpPriorityThenCreated);
           in_prog.sort(cmpPriorityThenCreated);
-          list_ready = ready;
-          list_blocked = blocked;
-          list_in_progress = in_prog;
-          list_closed_raw = closed;
+          list_ready = filterByLabel(ready, label_filter);
+          list_blocked = filterByLabel(blocked, label_filter);
+          list_in_progress = filterByLabel(in_prog, label_filter);
+          list_closed_raw = filterByLabel(closed, label_filter);
           applyClosedFilter();
           doRender();
         }

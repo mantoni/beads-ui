@@ -538,6 +538,33 @@ function applyClosedIssuesFilter(spec, items) {
 }
 
 /**
+ * Pull the label names out of `bd label list-all --json`, which reports each
+ * label with its count. Returns them sorted and without duplicates.
+ *
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+export function labelNames(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  /** @type {Set<string>} */
+  const names = new Set();
+  for (const it of value) {
+    const name =
+      typeof it === 'string'
+        ? it
+        : it && typeof it === 'object'
+          ? /** @type {any} */ (it).label
+          : undefined;
+    if (typeof name === 'string' && name.length > 0) {
+      names.add(name);
+    }
+  }
+  return Array.from(names).sort((a, b) => a.localeCompare(b));
+}
+
+/**
  * Attach a WebSocket server to an existing HTTP server.
  *
  * @param {Server} http_server
@@ -1471,6 +1498,19 @@ export async function handleMessage(ws, data) {
     } catch {
       // ignore
     }
+    return;
+  }
+
+  // list-labels: returns the labels in use in the current workspace, sorted
+  if (req.type === 'list-labels') {
+    const res = await runBdJson(['label', 'list-all', '--json'], bd_options);
+    if (res.code !== 0) {
+      ws.send(
+        JSON.stringify(makeError(req, 'bd_error', res.stderr || 'bd failed'))
+      );
+      return;
+    }
+    ws.send(JSON.stringify(makeOk(req, labelNames(res.stdoutJson))));
     return;
   }
 

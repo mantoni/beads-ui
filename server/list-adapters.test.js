@@ -189,6 +189,31 @@ describe('list adapters for subscription types', () => {
     }
   });
 
+  test('keeps epic labels when flattening', async () => {
+    /** @type {import('vitest').Mock} */ (runBdJson).mockResolvedValue({
+      code: 0,
+      stdoutJson: [
+        {
+          epic: {
+            id: 'E-1',
+            status: 'open',
+            issue_type: 'epic',
+            created_at: '2024-01-01T00:00:00.000Z',
+            updated_at: '2024-01-01T00:00:00.000Z',
+            labels: ['frontend']
+          },
+          total_children: 0,
+          closed_children: 0,
+          eligible_for_close: false
+        }
+      ]
+    });
+
+    const res = await fetchListForSubscription({ type: 'epics' });
+
+    expect(res.ok && res.items[0].labels).toEqual(['frontend']);
+  });
+
   test('fetchListForSubscription surfaces bd error', async () => {
     /** @type {import('vitest').Mock} */ (runBdJson).mockResolvedValue({
       code: 2,

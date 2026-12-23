@@ -164,7 +164,8 @@ a {
 }
 
 /* Workspace picker in header */
-.header-workspace {
+.header-workspace,
+.header-label {
   display: flex;
   align-items: center;
 }
@@ -192,7 +193,8 @@ a {
   white-space: nowrap;
 }
 
-.workspace-picker__select {
+.workspace-picker__select,
+.label-picker__select {
   font-size: 13px;
   font-weight: 500;
   padding: var(--space-2) var(--space-6) var(--space-2) var(--space-3);
@@ -223,6 +225,12 @@ a {
     opacity: 0.6;
     cursor: wait;
   }
+}
+
+/* A picked label stands out: it hides every issue without it */
+.label-picker__select.is-active {
+  border-color: var(--link);
+  color: var(--link);
 }
 
 .workspace-picker__loading {

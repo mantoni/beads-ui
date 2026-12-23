@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
 import { createSubscriptionStore } from '../data/subscriptions-store.js';
+import { createStore } from '../state.js';
 import { createEpicsView } from './epics.js';
 
 describe('views/epics', () => {
@@ -527,4 +528,66 @@ describe('views/epics', () => {
     );
     expect(input).not.toBeNull();
   });
+
+  test('shows only epics with the label', async () => {
+    const { epicIds } = await setupLabelledEpics('frontend');
+
+    const ids = epicIds();
+
+    expect(ids).toEqual(['UI-1']);
+  });
+
+  test('re-renders when the label filter changes', async () => {
+    const { store, epicIds } = await setupLabelledEpics('frontend');
+
+    store.setState({ filters: { label: 'backend' } });
+
+    expect(epicIds()).toEqual(['UI-2']);
+  });
 });
+
+/**
+ * Mount the Epics view over one `frontend` epic and one `backend` epic.
+ *
+ * @param {string} label - Label filter to start with
+ */
+async function setupLabelledEpics(label) {
+  document.body.innerHTML = '<div id="m"></div>';
+  const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
+  const epics_store = createSubscriptionIssueStore('tab:epics');
+  epics_store.applyPush({
+    type: 'snapshot',
+    id: 'tab:epics',
+    revision: 1,
+    issues: [
+      { id: 'UI-1', title: 'Front', issue_type: 'epic', labels: ['frontend'] },
+      { id: 'UI-2', title: 'Back', issue_type: 'epic', labels: ['backend'] }
+    ]
+  });
+  const issue_stores = {
+    /** @param {string} id */
+    snapshotFor(id) {
+      return id === 'tab:epics' ? epics_store.snapshot().slice() : [];
+    },
+    subscribe() {
+      return () => {};
+    }
+  };
+  const store = createStore({
+    filters: { status: [], search: '', type: '', label }
+  });
+  const view = createEpicsView(
+    mount,
+    /** @type {any} */ ({ updateIssue: vi.fn() }),
+    () => {},
+    undefined,
+    /** @type {any} */ (issue_stores),
+    store
+  );
+  await view.load();
+  const epicIds = () =>
+    Array.from(mount.querySelectorAll('.epic-group')).map((el) =>
+      el.getAttribute('data-epic-id')
+    );
+  return { store, epicIds };
+}

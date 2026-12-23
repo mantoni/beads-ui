@@ -32,4 +32,31 @@ describe('state store', () => {
 
     expect(store.getState().filters.status).toEqual(['open']);
   });
+
+  test('defaults the label filter to any label', () => {
+    const store = createStore();
+
+    expect(store.getState().filters.label).toBe('');
+  });
+
+  test('emits when the label filter changes', () => {
+    const store = createStore();
+    /** @type {string[]} */
+    const seen = [];
+    store.subscribe((s) => seen.push(s.filters.label));
+
+    store.setState({ filters: { label: 'frontend' } });
+
+    expect(seen).toEqual(['frontend']);
+  });
+
+  test('keeps the label filter when another filter changes', () => {
+    const store = createStore({
+      filters: { status: [], search: '', type: '', label: 'frontend' }
+    });
+
+    store.setState({ filters: { search: 'x' } });
+
+    expect(store.getState().filters.label).toBe('frontend');
+  });
 });

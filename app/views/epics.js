@@ -2,10 +2,11 @@ import { html, render } from 'lit-html';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { createListSelectors } from '../data/list-selectors.js';
 import { createIssueIdRenderer } from '../utils/issue-id-renderer.js';
+import { filterByLabel, normalizeLabelFilter } from '../utils/label-filter.js';
 import { createIssueRowRenderer } from './issue-row.js';
 
 /**
- * @typedef {{ id: string, title?: string, status?: string, priority?: number, issue_type?: string, assignee?: string, created_at?: number, updated_at?: number }} IssueLite
+ * @typedef {{ id: string, title?: string, status?: string, priority?: number, issue_type?: string, assignee?: string, created_at?: number, updated_at?: number, labels?: string[] }} IssueLite
  */
 
 /**
@@ -15,19 +16,23 @@ import { createIssueRowRenderer } from './issue-row.js';
  * - On expand, subscribes to `detail:{id}` (issue-detail) for the epic.
  * - Renders children from the epic detail's `dependents` list.
  * - Provides inline edits via mutations; UI re-renders on push.
+ * - Shows only epics with the store's label filter, when one is set. An epic
+ *   that passes shows all its children.
  *
  * @param {HTMLElement} mount_element
  * @param {{ updateIssue: (input: any) => Promise<any> }} data
  * @param {(id: string) => void} goto_issue - Navigate to issue detail.
  * @param {{ subscribeList: (client_id: string, spec: { type: string, params?: Record<string, string|number|boolean> }) => Promise<() => Promise<void>>, selectors: { getIds: (client_id: string) => string[], count?: (client_id: string) => number } }} [subscriptions]
  * @param {{ snapshotFor?: (client_id: string) => any[], subscribe?: (fn: (client_id?: string) => void) => () => void }} [issue_stores]
+ * @param {{ getState: () => any, subscribe?: (fn: (s: any) => void) => () => void }} [store]
  */
 export function createEpicsView(
   mount_element,
   data,
   goto_issue,
   subscriptions = undefined,
-  issue_stores = undefined
+  issue_stores = undefined,
+  store = undefined
 ) {
   /** @type {any[]} */
   let groups = [];
@@ -39,6 +44,21 @@ export function createEpicsView(
   const epic_unsubs = new Map();
   // Centralized selection helpers
   const selectors = issue_stores ? createListSelectors(issue_stores) : null;
+  /** @type {string} */
+  let label_filter = store
+    ? normalizeLabelFilter(store.getState()?.filters?.label)
+    : '';
+
+  if (store && typeof store.subscribe === 'function') {
+    store.subscribe((s) => {
+      const next = normalizeLabelFilter(s?.filters?.label);
+      if (next !== label_filter) {
+        label_filter = next;
+        groups = buildGroupsFromSnapshot();
+        doRender();
+      }
+    });
+  }
 
   /**
    * @param {string | undefined} client_id
@@ -242,12 +262,14 @@ export function createEpicsView(
   /** Build groups from the current `tab:epics` snapshot. */
   function buildGroupsFromSnapshot() {
     /** @type {IssueLite[]} */
-    const epic_entities =
+    const epic_entities = filterByLabel(
       issue_stores && issue_stores.snapshotFor
         ? /** @type {IssueLite[]} */ (
             issue_stores.snapshotFor('tab:epics') || []
           )
-        : [];
+        : [],
+      label_filter
+    );
     const next_groups = [];
     for (const epic of epic_entities) {
       const dependents = Array.isArray(/** @type {any} */ (epic).dependents)

@@ -197,6 +197,7 @@ export async function fetchListForSubscription(spec, options = {}) {
             updated_at: e.updated_at,
             closed_at: e.closed_at ?? null,
             deleted_at: e.deleted_at ?? null,
+            labels: Array.isArray(e.labels) ? e.labels : [],
             // Preserve useful counters from bd output
             total_children: /** @type {any} */ (it).total_children,
             closed_children: /** @type {any} */ (it).closed_children,

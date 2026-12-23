@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createSubscriptionIssueStore } from '../data/subscription-issue-store.js';
+import { createStore } from '../state.js';
 import { createBoardView } from './board.js';
 
 function createTestIssueStores() {
@@ -372,6 +373,80 @@ describe('views/board', () => {
       mount.querySelectorAll('#in-progress-col .board-card .mono')
     ).map((el) => el.textContent?.trim());
     expect(prog_ids).toEqual(['X-2']);
+  });
+});
+
+describe('views/board label filter', () => {
+  /**
+   * Mount a board with one labelled and one unlabelled issue in each of
+   * Ready and In Progress.
+   *
+   * @param {string} label
+   */
+  async function setupLabelBoard(label) {
+    document.body.innerHTML = '<div id="m"></div>';
+    const mount = /** @type {HTMLElement} */ (document.getElementById('m'));
+    const issueStores = createTestIssueStores();
+    issueStores.getStore('tab:board:ready').applyPush({
+      type: 'snapshot',
+      id: 'tab:board:ready',
+      revision: 1,
+      issues: [
+        { id: 'R-1', title: 'r1', priority: 1, labels: ['frontend'] },
+        { id: 'R-2', title: 'r2', priority: 1, labels: ['backend'] }
+      ]
+    });
+    issueStores.getStore('tab:board:in-progress').applyPush({
+      type: 'snapshot',
+      id: 'tab:board:in-progress',
+      revision: 1,
+      issues: [
+        { id: 'P-1', title: 'p1', priority: 1, labels: ['frontend'] },
+        { id: 'P-2', title: 'p2', priority: 1 }
+      ]
+    });
+    const store = createStore({
+      filters: { status: [], search: '', type: '', label }
+    });
+    const view = createBoardView(
+      mount,
+      null,
+      () => {},
+      store,
+      undefined,
+      issueStores
+    );
+    await view.load();
+    return { mount, store };
+  }
+
+  /**
+   * @param {HTMLElement} mount
+   * @param {string} col_id
+   */
+  function cardIds(mount, col_id) {
+    return Array.from(
+      mount.querySelectorAll(`#${col_id} .board-card .mono`)
+    ).map((el) => el.textContent?.trim());
+  }
+
+  test('shows only cards with the label in every column', async () => {
+    const { mount } = await setupLabelBoard('frontend');
+
+    const ids = [
+      ...cardIds(mount, 'ready-col'),
+      ...cardIds(mount, 'in-progress-col')
+    ];
+
+    expect(ids).toEqual(['R-1', 'P-1']);
+  });
+
+  test('recomposes the columns when the label filter changes', async () => {
+    const { mount, store } = await setupLabelBoard('frontend');
+
+    store.setState({ filters: { label: 'backend' } });
+
+    expect(cardIds(mount, 'ready-col')).toEqual(['R-2']);
   });
 });
 
