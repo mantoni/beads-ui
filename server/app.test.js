@@ -27,4 +27,36 @@ describe('server app wiring (no listen)', () => {
     const index_path = path.join(config.app_dir, 'index.html');
     expect(fs.existsSync(index_path)).toBe(true);
   });
+
+  test('index.html links the favicon', () => {
+    const config = getConfig();
+    const index_html = fs.readFileSync(
+      path.join(config.app_dir, 'index.html'),
+      'utf8'
+    );
+
+    const has_link = index_html.includes(
+      '<link rel="icon" type="image/svg+xml" href="./favicon.svg" />'
+    );
+
+    expect(has_link).toBe(true);
+  });
+
+  test('favicon.svg exists in configured app_dir', () => {
+    const config = getConfig();
+
+    const icon_path = path.join(config.app_dir, 'favicon.svg');
+
+    expect(fs.existsSync(icon_path)).toBe(true);
+  });
+
+  test('package files include the favicon', () => {
+    const package_json = JSON.parse(
+      fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+    );
+
+    const files = package_json.files;
+
+    expect(files).toContain('app/favicon.svg');
+  });
 });
