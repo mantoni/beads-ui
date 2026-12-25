@@ -18,7 +18,7 @@
 
 - ✨ **Zero setup** – just run `bdui start`
 - 📺 **Live updates** – Monitors the beads database for changes
-- 🔎 **Issues view** – Filter and search issues, edit inline
+- 🔎 **Issues view** – Filter, search and sort issues, edit inline
 - ⛰️ **Epics view** – Show progress per epic, expand rows, edit inline
 - 🏂 **Board view** – Blocked / Ready / In progress / Closed columns
 - ⌨️ **Keyboard navigation** – Navigate and edit without touching the mouse

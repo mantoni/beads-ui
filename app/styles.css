@@ -1344,6 +1344,29 @@ input.inline-edit:focus {
     color: var(--muted);
     font-weight: 600;
   }
+  /* Sortable header: reads as the header text, acts as a button */
+  .sort-header {
+    all: unset;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    &:hover {
+      color: var(--fg);
+    }
+    /* `all: unset` drops the global focus ring; put it back */
+    &:focus-visible {
+      outline: 2px solid color-mix(in srgb, var(--link) 60%, transparent);
+      outline-offset: var(--outline-offset-m);
+    }
+  }
+  .sort-header__arrow {
+    font-size: 9px;
+  }
+  th[aria-sort='ascending'],
+  th[aria-sort='descending'] {
+    color: var(--fg);
+  }
 }
 .epic-row:hover {
   background: color-mix(in srgb, var(--control-bg) 55%, transparent);

@@ -1,11 +1,12 @@
 /**
  * @import { Status } from '../protocol.js'
  * @import { StatusFilter } from '../utils/status.js'
+ * @import { SortColumn, SortSpec } from '../data/sort.js'
  */
 import { html, render } from 'lit-html';
 import { repeat } from 'lit-html/directives/repeat.js';
 import { createListSelectors } from '../data/list-selectors.js';
-import { cmpClosedDesc } from '../data/sort.js';
+import { SORT_COLUMNS, cmpByColumn, cmpClosedDesc } from '../data/sort.js';
 import { ISSUE_TYPES, typeLabel } from '../utils/issue-type.js';
 import { issueHashFor } from '../utils/issue-url.js';
 import { debug } from '../utils/logging.js';
@@ -18,6 +19,59 @@ import {
 import { createIssueRowRenderer } from './issue-row.js';
 
 // List view implementation; requires a transport send function.
+
+const SORT_STORAGE_KEY = 'beads-ui.list-sort';
+
+/** @type {readonly { column: SortColumn, label: string }[]} */
+const COLUMNS = [
+  { column: 'id', label: 'ID' },
+  { column: 'type', label: 'Type' },
+  { column: 'title', label: 'Title' },
+  { column: 'status', label: 'Status' },
+  { column: 'assignee', label: 'Assignee' },
+  { column: 'priority', label: 'Priority' },
+  { column: 'deps', label: 'Deps' }
+];
+
+/**
+ * Read the remembered column sort. Anything unreadable means no sort.
+ *
+ * @returns {SortSpec | null}
+ */
+function readStoredSort() {
+  try {
+    const raw = window.localStorage.getItem(SORT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      SORT_COLUMNS.includes(parsed.column) &&
+      (parsed.direction === 'asc' || parsed.direction === 'desc')
+    ) {
+      return { column: parsed.column, direction: parsed.direction };
+    }
+  } catch {
+    // no storage, or a value written by something else
+  }
+  return null;
+}
+
+/**
+ * Remember the column sort, or forget it when there's none.
+ *
+ * @param {SortSpec | null} spec
+ */
+function writeStoredSort(spec) {
+  try {
+    if (spec) {
+      window.localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(spec));
+    } else {
+      window.localStorage.removeItem(SORT_STORAGE_KEY);
+    }
+  } catch {
+    // storage unavailable: the sort lasts until the page reloads
+  }
+}
 
 /**
  * @typedef {{ id: string, title?: string, status?: Status, priority?: number, issue_type?: string, assignee?: string, labels?: string[] }} Issue
@@ -70,6 +124,8 @@ export function createListView(
   let unsubscribe = null;
   let status_dropdown_open = false;
   let type_dropdown_open = false;
+  /** @type {SortSpec | null} */
+  let sort_spec = readStoredSort();
 
   /**
    * Normalize legacy string filter to array format.
@@ -177,6 +233,36 @@ export function createListView(
   };
 
   /**
+   * Step a column's sort: ascending, then descending, then back to the
+   * default order. A different column starts again at ascending.
+   *
+   * @param {SortColumn} column
+   */
+  const cycleSort = (column) => {
+    if (!sort_spec || sort_spec.column !== column) {
+      sort_spec = { column, direction: 'asc' };
+    } else if (sort_spec.direction === 'asc') {
+      sort_spec = { column, direction: 'desc' };
+    } else {
+      sort_spec = null;
+    }
+    log('sort %o', sort_spec);
+    writeStoredSort(sort_spec);
+    doRender();
+  };
+
+  /**
+   * The aria-sort value of a column's header.
+   *
+   * @param {SortColumn} column
+   * @returns {'ascending' | 'descending' | 'none'}
+   */
+  function ariaSortFor(column) {
+    if (!sort_spec || sort_spec.column !== column) return 'none';
+    return sort_spec.direction === 'asc' ? 'ascending' : 'descending';
+  }
+
+  /**
    * Toggle status dropdown open/closed.
    *
    * @param {Event} e
@@ -257,8 +343,11 @@ export function createListView(
         type_filters.includes(String(it.issue_type || ''))
       );
     }
-    // Sorting: closed list is a special case → sort by closed_at desc only
-    if (
+    // A column the person picked wins. Without one, the closed-only list runs
+    // newest closed first and every other list keeps the store's order.
+    if (sort_spec) {
+      filtered = filtered.slice().sort(cmpByColumn(sort_spec));
+    } else if (
       stored_status_filters.length === 1 &&
       stored_status_filters[0] === 'closed'
     ) {
@@ -379,13 +468,28 @@ export function createListView(
                 </colgroup>
                 <thead>
                   <tr role="row">
-                    <th role="columnheader">ID</th>
-                    <th role="columnheader">Type</th>
-                    <th role="columnheader">Title</th>
-                    <th role="columnheader">Status</th>
-                    <th role="columnheader">Assignee</th>
-                    <th role="columnheader">Priority</th>
-                    <th role="columnheader">Deps</th>
+                    ${COLUMNS.map(
+                      (c) =>
+                        html`<th
+                          role="columnheader"
+                          aria-sort=${ariaSortFor(c.column)}
+                        >
+                          <button
+                            type="button"
+                            class="sort-header"
+                            title="Sort by ${c.label.toLowerCase()}"
+                            @click=${() => cycleSort(c.column)}
+                          >
+                            ${c.label}<span class="sort-header__arrow"
+                              >${ariaSortFor(c.column) === 'ascending'
+                                ? '▲'
+                                : ariaSortFor(c.column) === 'descending'
+                                  ? '▼'
+                                  : ''}</span
+                            >
+                          </button>
+                        </th>`
+                    )}
                   </tr>
                 </thead>
                 <tbody role="rowgroup">
