@@ -7,8 +7,9 @@ import { createListView } from './list.js';
  *
  * @param {any[]} issues - Issues delivered as the initial snapshot.
  * @param {any} [store] - Optional state store double.
+ * @param {(hash: string) => void} [navigate] - Optional navigation double.
  */
-async function mountList(issues, store) {
+async function mountList(issues, store, navigate = undefined) {
   document.body.innerHTML = '<aside id="mount" class="panel"></aside>';
   const mount = /** @type {HTMLElement} */ (document.getElementById('mount'));
   const sub = createSubscriptionIssueStore('tab:issues');
@@ -21,7 +22,7 @@ async function mountList(issues, store) {
   const view = createListView(
     mount,
     async () => [],
-    undefined,
+    navigate,
     store,
     undefined,
     issue_stores
@@ -200,5 +201,27 @@ describe('views/list: sorting by column', () => {
 
     // "Beta", "alpha" and "Gamma" all contain an "a".
     expect(rowIds(mount)).toEqual(['UI-3', 'UI-1', 'UI-2']);
+  });
+
+  test('Enter on a header sorts and opens no issue', async () => {
+    /** @type {string[]} */
+    const navigated = [];
+    const { mount } = await mountList(ISSUES, undefined, (hash) =>
+      navigated.push(hash)
+    );
+    const button = /** @type {HTMLButtonElement} */ (
+      header(mount, 'Title').querySelector('button')
+    );
+
+    const ev = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true
+    });
+    button.dispatchEvent(ev);
+
+    // The browser turns an Enter the page didn't cancel into a click.
+    expect(ev.defaultPrevented).toBe(false);
+    expect(navigated).toEqual([]);
   });
 });

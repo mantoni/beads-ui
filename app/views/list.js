@@ -582,6 +582,16 @@ export function createListView(
   // Keyboard navigation
   mount_element.tabIndex = 0;
   mount_element.addEventListener('keydown', (ev) => {
+    // The column headers are buttons: their keys sort the list and never move
+    // or open the row selection.
+    const key_target = /** @type {HTMLElement} */ (ev.target);
+    if (
+      key_target &&
+      typeof key_target.closest === 'function' &&
+      key_target.closest('#list-root thead')
+    ) {
+      return;
+    }
     // Grid cell Up/Down navigation when focus is inside the table and not within
     // an editable control (input/textarea/select). Preserves column position.
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
