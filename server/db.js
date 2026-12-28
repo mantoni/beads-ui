@@ -99,6 +99,40 @@ export function findNearestBeadsMetadata(start) {
 }
 
 /**
+ * Find the manifest of an embedded Dolt database in a `.beads` directory.
+ *
+ * The manifest holds the root hash of the database: its content changes with
+ * every write and stays the same when `bd` only reads.
+ *
+ * @param {string} beads_dir
+ * @returns {string | null}
+ */
+export function findEmbeddedDoltManifest(beads_dir) {
+  /** @type {{ dolt_mode?: string, dolt_database?: string }} */
+  let metadata;
+  try {
+    metadata = JSON.parse(
+      fs.readFileSync(path.join(beads_dir, 'metadata.json'), 'utf8')
+    );
+  } catch {
+    return null;
+  }
+  // `bd` defaults to embedded mode and a database named "beads"
+  if ((metadata.dolt_mode || 'embedded').toLowerCase() !== 'embedded') {
+    return null;
+  }
+  const manifest_path = path.join(
+    beads_dir,
+    'embeddeddolt',
+    metadata.dolt_database || 'beads',
+    '.dolt',
+    'noms',
+    'manifest'
+  );
+  return fileExists(manifest_path) ? manifest_path : null;
+}
+
+/**
  * Find nearest .beads/*.db by walking up from start.
  * First alphabetical .db.
  *

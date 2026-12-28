@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveWorkspaceDatabase } from './db.js';
+import { findEmbeddedDoltManifest, resolveWorkspaceDatabase } from './db.js';
 import { debug } from './logging.js';
 
 /**
@@ -8,8 +8,11 @@ import { debug } from './logging.js';
  * debounce window.
  *
  * For SQLite workspaces this watches the DB file's parent directory and filters
- * by file name. For non-SQLite backends (for example Dolt), this watches the
- * workspace `.beads` directory.
+ * by file name. For embedded Dolt this compares the content of the database
+ * manifest, because `bd` touches files in `.beads` even when it only reads. For
+ * other backends this watches the workspace `.beads` directory.
+ *
+ * With embedded Dolt, `debounce_ms` is the time between two checks.
  *
  * @param {string} root_dir - Project root directory (starting point for resolution).
  * @param {() => void} onChange - Called when changes are detected.
@@ -25,6 +28,8 @@ export function watchDb(root_dir, onChange, options = {}) {
   let timer;
   /** @type {fs.FSWatcher | undefined} */
   let watcher;
+  /** @type {ReturnType<typeof setInterval> | undefined} */
+  let manifest_timer;
   let cooldown_until = 0;
   let current_path = '';
   let current_dir = '';
@@ -42,6 +47,30 @@ export function watchDb(root_dir, onChange, options = {}) {
       cooldown_until = Date.now() + cooldown_ms;
     }, debounce_ms);
     timer.unref();
+  };
+
+  /**
+   * Call onChange when the content of a Dolt manifest changes. A change made
+   * during the cooldown is reported once the cooldown is over.
+   *
+   * @param {string} manifest_path
+   */
+  const watchManifest = (manifest_path) => {
+    let last_manifest = readManifest(manifest_path);
+    manifest_timer = setInterval(() => {
+      if (Date.now() < cooldown_until) {
+        return;
+      }
+      const manifest = readManifest(manifest_path);
+      if (manifest === null || manifest === last_manifest) {
+        return;
+      }
+      last_manifest = manifest;
+      log('dolt manifest changed');
+      onChange();
+      cooldown_until = Date.now() + cooldown_ms;
+    }, debounce_ms);
+    manifest_timer.unref();
   };
 
   /**
@@ -65,6 +94,15 @@ export function watchDb(root_dir, onChange, options = {}) {
         'resolved workspace database missing: %s – Hint: set --db, export BEADS_DB, or run `bd init` in your workspace.',
         current_path
       );
+    }
+
+    const manifest_path =
+      resolved.source === 'metadata'
+        ? findEmbeddedDoltManifest(current_dir)
+        : null;
+    if (manifest_path) {
+      watchManifest(manifest_path);
+      return;
     }
 
     // (Re)create watcher
@@ -97,11 +135,15 @@ export function watchDb(root_dir, onChange, options = {}) {
     get path() {
       return current_path;
     },
+    /**
+     * Stop watching and drop a change that was not reported yet.
+     */
     close() {
       if (timer) {
         clearTimeout(timer);
         timer = undefined;
       }
+      clearInterval(manifest_timer);
       watcher?.close();
     },
     /**
@@ -119,6 +161,7 @@ export function watchDb(root_dir, onChange, options = {}) {
       const next_path = next_resolved.path;
       if (next_path !== current_path) {
         // swap watcher
+        clearInterval(manifest_timer);
         watcher?.close();
         cooldown_until = 0;
         bind(next_root, next_explicit);
@@ -135,5 +178,19 @@ function pathIsDirectory(file_path) {
     return fs.statSync(file_path).isDirectory();
   } catch {
     return false;
+  }
+}
+
+/**
+ * Read a Dolt manifest, which `bd` may be replacing at this moment.
+ *
+ * @param {string} manifest_path
+ * @returns {string | null} The content, or null while it can't be read.
+ */
+function readManifest(manifest_path) {
+  try {
+    return fs.readFileSync(manifest_path, 'utf8');
+  } catch {
+    return null;
   }
 }
