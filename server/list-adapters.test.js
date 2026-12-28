@@ -77,12 +77,21 @@ describe('list adapters for subscription types', () => {
     ]);
   });
 
+  /**
+   * `--readonly` keeps `bd show` from writing `.beads/last-touched`.
+   */
   test('mapSubscriptionToBdArgs returns args for issue-detail', () => {
     const args = mapSubscriptionToBdArgs({
       type: 'issue-detail',
       params: { id: 'UI-123' }
     });
-    expect(args).toEqual(['show', 'UI-123', '--json', '--include-dependents']);
+    expect(args).toEqual([
+      '--readonly',
+      'show',
+      'UI-123',
+      '--json',
+      '--include-dependents'
+    ]);
   });
 
   test('fetchListForSubscription returns normalized items (Date.parse)', async () => {

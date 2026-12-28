@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
+  findEmbeddedDoltManifest,
   findNearestBeadsDb,
   findNearestBeadsMetadata,
   resolveDbPath,
@@ -165,5 +166,84 @@ describe('resolveWorkspaceDatabase', () => {
     expect(found.path).toBe(sqlite_db);
     expect(found.source).toBe('nearest');
     expect(found.exists).toBe(true);
+  });
+});
+
+/**
+ * The path must match where `bd` keeps an embedded database.
+ */
+describe('findEmbeddedDoltManifest', () => {
+  /**
+   * Create a `.beads` directory with one embedded database.
+   *
+   * @param {string} database - Name of the database directory.
+   * @param {Record<string, string>} metadata - Content of `metadata.json`.
+   */
+  function makeBeadsDir(database, metadata) {
+    const beads_dir = path.join(mkdtemp(), '.beads');
+    const noms_dir = path.join(
+      beads_dir,
+      'embeddeddolt',
+      database,
+      '.dolt',
+      'noms'
+    );
+    fs.mkdirSync(noms_dir, { recursive: true });
+    fs.writeFileSync(path.join(noms_dir, 'manifest'), 'root-1');
+    fs.writeFileSync(
+      path.join(beads_dir, 'metadata.json'),
+      JSON.stringify(metadata)
+    );
+    return { beads_dir, manifest_path: path.join(noms_dir, 'manifest') };
+  }
+
+  /**
+   * The normal case: `metadata.json` names the database.
+   */
+  test('finds the manifest of the configured database', () => {
+    const { beads_dir, manifest_path } = makeBeadsDir('demo', {
+      dolt_mode: 'embedded',
+      dolt_database: 'demo'
+    });
+
+    const found = findEmbeddedDoltManifest(beads_dir);
+
+    expect(found).toBe(manifest_path);
+  });
+
+  /**
+   * `bd` leaves out both fields when they have their default value.
+   */
+  test('uses the bd defaults for missing mode and database', () => {
+    const { beads_dir, manifest_path } = makeBeadsDir('beads', {});
+
+    const found = findEmbeddedDoltManifest(beads_dir);
+
+    expect(found).toBe(manifest_path);
+  });
+
+  /**
+   * After a move to server mode, the old directory no longer changes.
+   */
+  test('returns null for a leftover embedded database in server mode', () => {
+    const { beads_dir } = makeBeadsDir('demo', {
+      dolt_mode: 'server',
+      dolt_database: 'demo'
+    });
+
+    const found = findEmbeddedDoltManifest(beads_dir);
+
+    expect(found).toBeNull();
+  });
+
+  /**
+   * The caller then falls back to watching the `.beads` directory.
+   */
+  test('returns null when the database does not exist', () => {
+    const { beads_dir } = makeBeadsDir('demo', { dolt_database: 'other' });
+
+    const found = findEmbeddedDoltManifest(beads_dir);
+
+    expect(found).toBeNull();
   });
 });
